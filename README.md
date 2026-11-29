@@ -5,12 +5,15 @@ It's free, needs no accounts or build step, and the code is plain HTML/JS.
 
 ## How it works
 
-| | Online code | Offline QR |
+| | Online code | Offline (no internet) |
 |---|---|---|
-| Pairing | Rider gets a 6-letter code, pillion types it | Rider's code goes to the pillion and the pillion's code comes back, either by **Send code / Paste code** (Quick Share, AirDrop) or by scanning the QR |
+| Pairing | Rider gets a 6-letter code **and a QR**; pillion types the code, scans the QR in BikeCom, or opens the link (camera app / Send link) | Rider's code goes to the pillion and the pillion's code comes back, either by **Send code / Paste code** (Quick Share, AirDrop) or by scanning the QR |
 | Needs internet? | Only to pair (via the free `ntfy.sh` relay) | Never |
 | Voice route | Phone ⇄ phone (local Wi-Fi if on the hotspot, otherwise over the internet) | Phone ⇄ phone over the hotspot Wi-Fi |
 | Drop recovery | Automatic re-pair through the relay | "Re-pair with QR" button |
+| Before pairing | Nothing | A checklist screen walks both people through it: rider turns on the hotspot, pillion joins it (keeps Wi-Fi when told "no internet", turns off Wi-Fi Assist / Adaptive Wi-Fi). "Don't show this again" skips it next time |
+
+The home screen has a **"Which option should I pick?"** box explaining each option in a line or two.
 
 **Group call (online only):** under *Online code*, pick **Group call**.
 - One rider taps **Host a team call**. The call screen shows the 6-letter team code, an **invite QR** and a

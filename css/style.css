@@ -163,3 +163,19 @@ button[hidden] { display: none; }
 .roster .badge { font-size: 11px; font-weight: 700; color: #10131a; background: var(--who); border-radius: 6px; padding: 1px 6px; vertical-align: 2px; }
 .roster .perm { flex: none; padding: 6px 10px; font-size: 13px; border-radius: 8px; color: var(--muted); }
 .roster .perm.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
+
+/* pairing QR (online rider ⇄ pillion), offline setup checklist, home guide */
+.pair-qr { width: 56%; max-width: 220px; margin: 0 auto; }
+.hint.center { text-align: center; }
+.code-out[hidden] { display: none; }
+.code-out { display: flex; flex-direction: column; gap: 6px; }
+.code-out textarea { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: 13px ui-monospace, Menlo, monospace; word-break: break-all; resize: none; }
+.code-out button { align-self: flex-start; }
+.checklist { margin: 4px 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; }
+.checklist[hidden] { display: none; }
+.checklist li { padding-left: 4px; }
+.checklist span { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
+.guide { margin: 8px 0 0; }
+.guide dt { color: var(--text); font-weight: 600; margin-top: 10px; }
+.guide dd { margin: 2px 0 0; }

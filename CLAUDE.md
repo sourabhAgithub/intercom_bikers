@@ -10,9 +10,10 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - **Hotspot-first routing.** Rider turns on hotspot, pillion joins it. Audio then uses local "host"
   ICE candidates and keeps working with no mobile signal. Internet is only needed for *pairing*.
 - **Two pairing modes:**
-  - *Online code*: 6-char room code; offer/answer swapped through the public **ntfy.sh** relay
+  - *Online code*: 6-char room code, also shown as a QR / link (`#room=CODE` opens the pillion's join screen); offer/answer swapped through the public **ntfy.sh** relay
     (`?cache=no`, SSE subscribe). Voice never goes through it.
-  - *Offline QR*: rider shows offer QR → pillion scans, shows answer QR → rider scans. Plus a
+  - *Offline (no internet)*: a hotspot setup checklist screen first (skippable, localStorage
+    `bikecom-offline-setup`), then rider shows offer QR → pillion scans, shows answer QR → rider scans. Plus a
     copy/paste text fallback (also used for desktop testing).
 - **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
   + base64url, prefixed `Z` (or `J` uncompressed). Offline offer ≈ 1,000 chars → fits one QR.

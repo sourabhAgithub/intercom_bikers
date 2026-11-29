@@ -29,7 +29,7 @@
         <span class="label">Pairing method</span>
         <div class="seg" role="radiogroup">
           <label><input type="radio" name="mode" value="online" checked> Online code</label>
-          <label><input type="radio" name="mode" value="offline"> Offline QR</label>
+          <label><input type="radio" name="mode" value="offline"> Offline (no internet)</label>
         </div>
       </div>
 
@@ -41,6 +41,26 @@
         </div>
       </div>
       <p id="mode-hint" class="hint"></p>
+
+      <details class="tip" id="guide">
+        <summary>Which option should I pick?</summary>
+        <dl class="guide">
+          <dt>Online code</dt>
+          <dd>Easiest. Both phones need internet only to <i>connect</i>. The rider gets a 6-letter code and a QR;
+            the pillion types the code or scans the QR. Voice then goes straight between the phones.</dd>
+          <dt>Offline (no internet)</dt>
+          <dd>For places with no signal. The pillion's phone joins the <b>rider's hotspot</b> first (the app shows you
+            how), then the phones swap codes by QR scan or Quick Share/AirDrop. No internet at all is used.</dd>
+          <dt>Rider ⇄ Pillion</dt>
+          <dd>Two people on one bike.</dd>
+          <dt>Group call</dt>
+          <dd>Several bikes. One person hosts and invites the others with a code or QR. Needs internet.</dd>
+          <dt>Inside a call</dt>
+          <dd><b>Noise filter</b> sends your voice only while you talk (cuts wind and echo).
+            <b>Music</b> lets everyone add songs from their phone; everyone hears the same song.
+            <b>Ride mode</b> is a dark screen with big buttons that keeps the phone awake.</dd>
+        </dl>
+      </details>
 
       <div id="pair-actions" class="actions">
         <button id="btn-host" class="big primary">I'm the Rider<small>start the intercom</small></button>
@@ -75,23 +95,34 @@
         <summary>Tip: keep talking with no mobile signal</summary>
         <p>Turn on the <b>Rider's hotspot</b> and connect the <b>Pillion's phone</b> to it <i>before</i> pairing.
           The voice then travels phone-to-phone over that Wi-Fi, so the call keeps going even when
-          there's no network. The call screen shows <b>“Local Wi-Fi”</b> when this is working.</p>
+          there's no network. The call screen shows <b>“Local Wi-Fi”</b> when this is working.
+          This works with <b>Online code</b> too: pair while the rider's phone still has signal, and the call
+          continues after the signal drops.</p>
       </details>
     </section>
 
     <!-- ONLINE: HOST -->
     <section id="screen-host-online" class="screen" hidden>
-      <p class="lead">Tell the pillion this code:</p>
+      <p class="lead">Pillion: type this code, or scan the QR</p>
       <div id="room-code" class="code">------</div>
+      <div class="invite-qr pair-qr"><canvas id="room-qr"></canvas></div>
+      <button id="btn-room-share" class="big">Send link<small>WhatsApp, SMS, Quick Share…</small></button>
+      <p class="hint center">The pillion can scan with their camera app, or in BikeCom: <b>I'm the Pillion → Scan</b>.</p>
       <p class="status" data-status>Waiting for pillion…</p>
       <button class="link" data-cancel>Cancel</button>
     </section>
 
     <!-- ONLINE: JOIN -->
     <section id="screen-join-online" class="screen" hidden>
-      <p class="lead">Enter the rider's code:</p>
+      <p class="lead">Join the rider</p>
+      <button id="btn-join-scan" class="big primary">Scan the rider's QR<small>on the rider's screen</small></button>
+      <div id="join-scan-box" class="scan-box" hidden>
+        <video id="join-scan-video" playsinline muted></video>
+        <div class="scan-frame"></div>
+      </div>
+      <span class="label">…or enter the rider's code</span>
       <input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
-      <button id="btn-join-go" class="big primary">Join</button>
+      <button id="btn-join-go" class="big">Join</button>
       <p class="status" data-status></p>
       <button class="link" data-cancel>Cancel</button>
     </section>
@@ -173,6 +204,36 @@
       <p class="hint" data-wake-hint></p>
     </section>
 
+    <!-- OFFLINE: SET UP HOTSPOT FIRST -->
+    <section id="screen-offline-setup" class="screen" hidden>
+      <p class="lead">Before you connect (no internet)</p>
+      <p class="hint">Offline, the phones talk over the <b>rider's hotspot</b>. Do this once at the start of the ride:</p>
+      <ol class="checklist" data-setup="rider">
+        <li><b>Turn on your hotspot.</b>
+          <span>Android: Settings → Network &amp; internet (or Connections) → Hotspot &amp; tethering → Wi-Fi hotspot → On.</span>
+          <span>iPhone: Settings → Personal Hotspot → Allow Others to Join → On. Stay on that screen until the pillion has joined.</span></li>
+        <li><b>Tell the pillion the hotspot name and password</b> (shown on the hotspot screen).</li>
+        <li><b>Wait until the pillion's phone is connected</b> (your hotspot screen shows 1 device).</li>
+        <li><b>Connect your Bluetooth headset</b> to your phone.</li>
+      </ol>
+      <ol class="checklist" data-setup="pillion" hidden>
+        <li><b>Join the rider's hotspot.</b>
+          <span>Settings → Wi-Fi → pick the rider's hotspot name → enter the password.</span></li>
+        <li><b>If it says “No internet”, stay connected.</b>
+          <span>Android asks “Stay connected?” or “Keep Wi-Fi?”: choose Yes / Keep. That's expected offline.</span></li>
+        <li><b>Stop the phone leaving the hotspot.</b>
+          <span>Android: turn off “Switch to mobile data” / “Adaptive Wi-Fi” (Wi-Fi settings).
+            iPhone: Settings → Mobile Data → turn off “Wi-Fi Assist” (at the bottom).</span></li>
+        <li><b>Connect your Bluetooth headset</b> to your phone.</li>
+      </ol>
+      <p id="setup-net" class="callout" hidden></p>
+      <p class="hint">Both phones on the same Wi-Fi (for example a hotel router) works too. Next you'll swap codes:
+        one phone shows a QR (or sends a code), the other scans it (or pastes it), then the same back.</p>
+      <label class="check"><input type="checkbox" id="setup-skip"> Don't show this again</label>
+      <button id="btn-setup-go" class="big primary">Done, continue</button>
+      <button class="link" data-cancel>Back</button>
+    </section>
+
     <!-- OFFLINE QR (both roles) -->
     <section id="screen-qr" class="screen" hidden>
       <p id="qr-step" class="lead"></p>
@@ -181,6 +242,11 @@
         <video id="scan-video" playsinline muted></video>
         <div class="scan-frame"></div>
       </div>
+      <div id="code-out" class="code-out" hidden>
+        <span class="label">Or send this code</span>
+        <textarea id="qr-text-out" readonly rows="4"></textarea>
+        <button id="btn-copy" class="small">Copy code</button>
+      </div>
       <div id="code-actions" class="row" hidden>
         <button id="btn-share" class="big" hidden>Send code<small>Quick Share · AirDrop</small></button>
         <button id="btn-paste" class="big" hidden>Paste code<small>from the other phone</small></button>
@@ -188,9 +254,7 @@
       <button id="btn-qr-action" class="big primary" hidden></button>
       <p class="status" data-status></p>
       <details class="tip">
-        <summary>Type or paste the code by hand</summary>
-        <textarea id="qr-text-out" readonly rows="3" placeholder="(your code appears here)"></textarea>
-        <button id="btn-copy" class="small">Copy</button>
+        <summary>Paste the other phone's code by hand</summary>
         <textarea id="qr-text-in" rows="3" placeholder="Paste the other phone's code here"></textarea>
         <button id="btn-paste-go" class="small">Use pasted code</button>
       </details>

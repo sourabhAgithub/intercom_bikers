@@ -80,7 +80,7 @@ function updateModeHint() {
   $('#pair-actions').hidden = group;
   $('#group-actions').hidden = !group;
   $('#mode-hint').textContent = !online
-    ? "No internet needed. The pillion's phone must be on the rider's hotspot (or the same Wi-Fi)."
+    ? "No internet needed. The pillion's phone joins the rider's hotspot first; the next screen shows how."
     : group
       ? `Everyone needs internet. Each phone talks directly to every other phone, so it works best with up to ${CONFIG.groupSoftMax} people.`
       : 'Both phones need internet to pair. After that, voice goes straight between the phones.';
@@ -309,10 +309,57 @@ async function hostOnline() {
   await readyRelay();
   const code = newRoomCode();
   $('#room-code').textContent = code;
+  drawQr($('#room-qr'), roomLink(code));
   show('host-online');
   await startOnlineSignal(code, onRiderMessage);
   setStatus('Waiting for pillion…');
   await S.signal.send({ type: 'hello' });
+}
+
+// Link / QR for the pillion: opens BikeCom on "Join the rider" with the code filled in.
+const roomLink = (code) => `${location.origin}${location.pathname}#room=${code}`;
+function codeFromRoomLink(text) {
+  const m = String(text).match(/[#&?]room=([A-Za-z0-9]{6})/) || String(text).trim().match(/^([A-Za-z0-9]{6})$/);
+  return m ? normaliseCode(m[1]) : null;
+}
+async function shareRoom() {
+  const code = $('#room-code').textContent;
+  const url = roomLink(code);
+  const text = `Join me on BikeCom. Code: ${code}`;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'BikeCom', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  await navigator.clipboard?.writeText(`${text}\n${url}`);
+  setStatus('Link copied. Send it to the pillion.');
+}
+function showJoinOnline(code) {
+  show('join-online');
+  setStatus('');
+  if (code) $('#join-code').value = normaliseCode(code);
+  highlightPillionJoin();
+}
+function highlightPillionJoin() {
+  const ready = normaliseCode($('#join-code').value).length === 6;
+  $('#btn-join-go').classList.toggle('primary', ready);
+  $('#btn-join-scan').classList.toggle('primary', !ready);
+}
+async function scanRoom() {
+  stopScan();
+  $('#join-scan-box').hidden = false;
+  setStatus("Point the camera at the rider's QR…");
+  S.scanner = scanQr($('#join-scan-video'));
+  let text;
+  try { text = await S.scanner.promise; } catch (e) {
+    $('#join-scan-box').hidden = true;
+    if (e.message === 'cancelled') return;
+    throw e;
+  } finally { S.scanner = null; }
+  $('#join-scan-box').hidden = true;
+  const code = codeFromRoomLink(text);
+  if (!code) return setStatus("That QR isn't a BikeCom rider code.");
+  $('#join-code').value = code;
+  highlightPillionJoin();
+  await joinOnline();
 }
 
 async function onRiderMessage(m) {
@@ -335,7 +382,8 @@ async function onRiderMessage(m) {
 
 async function joinOnline() {
   const code = normaliseCode($('#join-code').value);
-  if (code.length !== 6) return setStatus('The code has 6 letters/numbers.');
+  if (code.length !== 6) return setStatus(code ? 'The code has 6 letters/numbers.' : "Scan the rider's QR, or type their 6-letter code.");
+  stopScan();
   S.role = 'pillion'; S.mode = 'online';
   await ensureMic();
   requestWake();
@@ -859,6 +907,7 @@ function qrShow(code, step) {
   stopScan();
   drawQr($('#qr-canvas'), code);
   $('#qr-box').hidden = false;
+  $('#code-out').hidden = false;
   $('#qr-text-out').value = code;
   $('#qr-step').textContent = step;
   updateCodeActions();
@@ -874,6 +923,7 @@ function qrAction(label, handler) {
 }
 async function startScan() {
   $('#qr-box').hidden = true;
+  $('#code-out').hidden = true;
   $('#scan-box').hidden = false;
   $('#btn-qr-action').hidden = true;
   setStatus('Point the camera at the other phone\'s QR code…');
@@ -888,7 +938,10 @@ async function startScan() {
   $('#scan-box').hidden = true;
   await handleCode(text);
 }
-function stopScan() { S.scanner?.stop(); S.scanner = null; $('#scan-box').hidden = true; $('#team-scan-box').hidden = true; }
+function stopScan() {
+  S.scanner?.stop(); S.scanner = null;
+  for (const id of ['#scan-box', '#team-scan-box', '#join-scan-box']) $(id).hidden = true;
+}
 async function handleCode(text) {
   if (!S.qrHandler) return;
   let data;
@@ -902,14 +955,14 @@ async function hostQr() {
   await ensureMic();
   requestWake();
   show('qr');
-  $('#qr-box').hidden = true;
+  $('#qr-box').hidden = $('#code-out').hidden = true;
   $('#qr-text-out').value = $('#qr-text-in').value = '';
   $('#qr-step').textContent = 'Preparing…';
   qrAction(null, null);
   setStatus('');
   const link = newLink(true);
   const sdp = await link.createOffer();
-  qrShow(await offlineCode('o', sdp), "Step 1 of 2: send this to the pillion (or let them scan it). Then get the pillion's code back.");
+  qrShow(await offlineCode('o', sdp), "Step 1 of 2: let the pillion scan this QR (or send them the code). Then get the pillion's code back.");
   qrAction("Scan pillion's code", async (data) => {
     if (data.t !== 'a') throw new Error("That's not the pillion's answer code.");
     await link.acceptAnswer(data.sdp);
@@ -923,9 +976,9 @@ async function joinQr() {
   await ensureMic();
   requestWake();
   show('qr');
-  $('#qr-box').hidden = true;
+  $('#qr-box').hidden = $('#code-out').hidden = true;
   $('#qr-text-out').value = $('#qr-text-in').value = '';
-  $('#qr-step').textContent = "Step 1 of 2: scan the rider's code.";
+  $('#qr-step').textContent = "Step 1 of 2: scan the rider's QR, or paste the code they sent you.";
   setStatus('');
   qrAction("Scan rider's code", async (data) => {
     if (data.t !== 'o') throw new Error("That's not the rider's code.");
@@ -937,6 +990,30 @@ async function joinQr() {
     setStatus('Waiting for the rider to scan…');
   });
 }
+
+/* ---------------- OFFLINE: hotspot setup checklist ---------------- */
+
+function setupSkipped() { try { return localStorage.getItem('bikecom-offline-setup') === 'skip'; } catch { return false; } }
+function startOffline(role) {
+  if (setupSkipped()) return role === 'rider' ? hostQr() : joinQr();
+  S.setupRole = role;
+  show('offline-setup');
+  document.querySelectorAll('[data-setup]').forEach((el) => { el.hidden = el.dataset.setup !== role; });
+  $('#setup-skip').checked = false;
+  // Android Chrome can tell whether this phone is on Wi-Fi; the pillion needs to be.
+  const type = navigator.connection?.type;
+  const net = $('#setup-net');
+  net.hidden = role !== 'pillion' || !type || type === 'unknown';
+  if (!net.hidden) {
+    net.textContent = type === 'wifi'
+      ? "✓ This phone is on Wi-Fi. Make sure it's the rider's hotspot."
+      : "This phone isn't on Wi-Fi yet. Join the rider's hotspot first (step 1).";
+  }
+}
+$('#btn-setup-go').onclick = guard(() => {
+  try { if ($('#setup-skip').checked) localStorage.setItem('bikecom-offline-setup', 'skip'); } catch { /* storage blocked */ }
+  return S.setupRole === 'rider' ? hostQr() : joinQr();
+});
 
 /* ---------------- end call ---------------- */
 
@@ -972,13 +1049,10 @@ function endCall(reason) {
 
 /* ---------------- wire up buttons ---------------- */
 
-$('#btn-host').onclick = guard(() => (selectedMode() === 'online' ? hostOnline() : hostQr()));
-$('#btn-join').onclick = guard(() => {
-  if (selectedMode() === 'offline') return joinQr();
-  show('join-online');
-  setStatus('');
-  $('#join-code').focus();
-});
+$('#btn-host').onclick = guard(() => (selectedMode() === 'online' ? hostOnline() : startOffline('rider')));
+$('#btn-join').onclick = guard(() => (selectedMode() === 'offline' ? startOffline('pillion') : showJoinOnline()));
+$('#btn-join-scan').onclick = guard(scanRoom);
+$('#btn-room-share').onclick = guard(shareRoom);
 $('#btn-join-go').onclick = guard(joinOnline);
 $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(joinOnline)(); });
 document.querySelectorAll('[data-name]').forEach((el) => el.addEventListener('input', () => {
@@ -1017,7 +1091,7 @@ $('#team-code').addEventListener('input', (e) => {
   highlightJoin();
 });
 $('#team-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(joinTeam)(); });
-$('#join-code').addEventListener('input', (e) => { e.target.value = normaliseCode(e.target.value); });
+$('#join-code').addEventListener('input', (e) => { e.target.value = normaliseCode(e.target.value); highlightPillionJoin(); });
 document.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = () => endCall(null); });
 
 $('#btn-copy').onclick = () => {
@@ -1057,8 +1131,14 @@ $('#btn-repair').onclick = guard(() => {
 updateNet();
 document.querySelector(`input[name=mode][value=${navigator.onLine ? 'online' : 'offline'}]`).checked = true;
 updateModeHint();
-const hash = new URLSearchParams(location.hash.slice(1));
-if (hash.get('room')) $('#join-code').value = normaliseCode(hash.get('room'));
+if (codeFromRoomLink(location.hash)) {
+  // Opened from the rider's QR / link: go straight to "Join the rider" with the code filled in.
+  document.querySelector('input[name=mode][value=online]').checked = true;
+  document.querySelector('input[name=kind][value=pair]').checked = true;
+  updateModeHint();
+  showJoinOnline(codeFromRoomLink(location.hash));
+  history.replaceState(null, '', location.pathname + location.search);
+}
 try { const n = localStorage.getItem('bikecom-name') || ''; document.querySelectorAll('[data-name]').forEach((el) => { el.value = n; }); } catch { /* storage blocked */ }
 if (codeFromInvite(location.hash)) {
   // Opened from an invite link / QR: go straight to "Join team call" with the code filled in.
