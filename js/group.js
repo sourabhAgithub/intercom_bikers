@@ -15,6 +15,7 @@ import { CONFIG } from './config.js';
 import { VoiceLink } from './rtc.js';
 import { OnlineSignal } from './signal-online.js';
 import { pack, unpack } from './pack.js';
+import { MusicSink } from './musicsync.js';
 
 // Rider colors, most distinct first. Each member keeps one nobody else in the call is using.
 export const RIDER_COLORS = ['#ffb020', '#4cc3ff', '#ff6b9a', '#5fe08f', '#b693ff', '#2fd6c4', '#ff5a5a', '#c6e84f', '#6f8cff', '#d8dbe6'];
@@ -42,6 +43,7 @@ export class GroupCall extends EventTarget {
     this.closed = false;
     this.audioBox = document.getElementById('group-audio');
     this.musicTrack = null;  // our music (when one of our songs is playing), sent to every member
+    this.musicMuted = false; // music muted on this phone only
   }
 
   async start() {
@@ -157,7 +159,7 @@ export class GroupCall extends EventTarget {
     link.addEventListener('dataopen', () => { if (p.link === link) this.emit('members'); });
     link.addEventListener('track', (e) => {
       if (p.link !== link) return;
-      const { track, kind } = e.detail;
+      const { track, kind, receiver } = e.detail;
       const key = kind === 'music' ? 'musicAudio' : 'audio';
       if (!p[key]) {
         p[key] = document.createElement('audio');
@@ -165,8 +167,16 @@ export class GroupCall extends EventTarget {
         p[key].setAttribute('playsinline', '');
         this.audioBox.appendChild(p[key]);
       }
-      p[key].srcObject = new MediaStream([track]);
       this.emit('track', e.detail);
+      if (kind === 'music') {
+        // In sync with everyone else, and mutable on this phone only (musicsync.js).
+        p.musicSink ||= new MusicSink(p[key]);
+        p.musicSink.muted = this.musicMuted;
+        p.musicSink.attach(track, receiver).catch(() => this.emit('blocked'));
+        this.syncMusic(p);
+        return;
+      }
+      p[key].srcObject = new MediaStream([track]);
       p[key].play().catch(() => this.emit('blocked'));
     });
     link.addEventListener('state', (e) => {
@@ -182,6 +192,7 @@ export class GroupCall extends EventTarget {
     const p = this.peers.get(id);
     if (!p) return;
     p.link?.close();
+    p.musicSink?.close();
     for (const a of [p.audio, p.musicAudio]) if (a) { a.srcObject = null; a.remove(); }
     this.peers.delete(id);
     this.emit('change');
@@ -204,6 +215,7 @@ export class GroupCall extends EventTarget {
       const stale = now - p.offeredAt > 15000;
       if ((broken || stale) && now - p.offeredAt > 6000) this.offer(p).catch(() => {});
     }
+    for (const p of this.peers.values()) this.syncMusic(p);
     if (!missing) this.helloGap = 8000;
     else if (now - this.lastHello > this.helloGap) {
       this.hello();
@@ -212,7 +224,19 @@ export class GroupCall extends EventTarget {
   }
 
   resumeAudio() {
-    return Promise.all([...this.peers.values()].flatMap((p) => [p.audio, p.musicAudio]).filter(Boolean).map((a) => a.play()));
+    return Promise.all([...this.peers.values()].flatMap((p) => [p.audio?.play(), p.musicSink?.resume()]).filter(Boolean));
+  }
+
+  setMusicMuted(muted) {
+    this.musicMuted = muted;
+    for (const p of this.peers.values()) p.musicSink?.setMuted(muted);
+  }
+
+  // Keep each member's incoming music at the shared delay (their network delay changes over time).
+  async syncMusic(p) {
+    if (!p.musicSink || p.link?.state !== 'connected') return;
+    const info = await p.link.pathInfo().catch(() => null);
+    await p.musicSink.sync(info?.rttMs ?? 0);
   }
 
   // Become the DJ (track) or stop (null): our music goes to every member, including later joiners.

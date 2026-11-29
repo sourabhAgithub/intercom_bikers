@@ -30,6 +30,11 @@ export const CONFIG = {
 
   // Shared music is sent in stereo at this bitrate (voice uses Opus defaults, ~32 kbps mono).
   musicBitrate: 96000,
+  // Music sync: every phone hears the music this long after the song's phone starts it (its own
+  // speaker is delayed to match). Must cover the slowest phone's network + buffering delay.
+  musicSyncMs: 400,
+  // Encoding, packet and playback time a receiving phone adds on top of network + buffering.
+  musicSyncFixedMs: 30,
 
   // How long to wait for connection candidates before sending the offer/answer
   // (a bit longer with a relay, whose candidates take a moment to arrive).

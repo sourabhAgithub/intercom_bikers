@@ -20,7 +20,8 @@ body {
 #app { max-width: 480px; margin: 0 auto; padding: 16px; }
 .top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 h1 { font-size: 22px; margin: 0; letter-spacing: .5px; }
-h1::first-letter { color: var(--accent); }
+.brand { display: inline-block; color: inherit; text-decoration: none; padding: 4px 0; }
+.brand::first-letter { color: var(--accent); }
 .pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
 .pill.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
 .pill.off { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
@@ -149,6 +150,10 @@ button[hidden] { display: none; }
 .music-queue li.tappable { cursor: pointer; }
 .music-queue li.tappable:active { transform: scale(.99); }
 .music-queue .t small { color: var(--who, var(--muted)); }
+.music-mute[hidden] { display: none; }
+.music-mute.muted, .ride-buttons .round.muted { background: var(--bad); border-color: var(--bad); color: #fff; }
+.ride-buttons .round { width: 60px; height: 60px; font-size: 22px; }
+.ride-buttons .round[hidden] { display: none; }
 .music-locked { margin: 0; font-size: 13px; color: var(--warn); }
 .music-locked[hidden] { display: none; }
 .music-controls button:disabled, .ride-buttons button:disabled { opacity: .35; }

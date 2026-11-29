@@ -9,6 +9,7 @@ import { compactSdp, expandSdp, isCompact } from './compact.js';
 import { VoiceGate, GATE_MODES, GATE_LABEL } from './voicegate.js';
 import { MusicQueue } from './musicqueue.js';
 import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } from './turn.js';
+import { MusicSink } from './musicsync.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -171,11 +172,15 @@ function newLink(offline) {
   const link = new VoiceLink(S.stream, { offline });
   if (!S.queue) newPairQueue();
   link.setMusicTrack(S.queue.playingHere ? S.queue.player.track : null);
-  link.addEventListener('data', (e) => { if (S.link === link) S.queue?.onMessage(otherRole(), e.detail); });
+  link.addEventListener('data', (e) => {
+    if (S.link !== link) return;
+    if (e.detail?.t === 'bye') return endCall(S.role === 'rider' ? 'The pillion hung up.' : 'The rider hung up.');
+    S.queue?.onMessage(otherRole(), e.detail);
+  });
   link.addEventListener('dataopen', () => { if (S.link === link) S.queue?.membersChanged(); });
   link.addEventListener('track', (e) => {
     if (S.link !== link) return;
-    if (e.detail.kind === 'music') playMusicIn(e.detail.track);
+    if (e.detail.kind === 'music') playMusicIn(e.detail.track, e.detail.receiver);
     else playRemote(e.detail.track);
   });
   link.addEventListener('state', (e) => { if (S.link === link) onLinkState(e.detail); });
@@ -285,7 +290,7 @@ function checkHealth() {
   if (st === 'failed' || st === 'closed') recover();
   else if (st === 'disconnected' && Date.now() - S.disconnectedAt > CONFIG.reconnectAfterMs) recover();
 }
-setInterval(() => { checkHealth(); updatePath(); if (S.group) renderGroup(); }, 2500);
+setInterval(() => { checkHealth(); updatePath(); syncPairMusic(); if (S.group) renderGroup(); }, 2500);
 
 /* ---------------- ONLINE pairing ---------------- */
 
@@ -563,9 +568,24 @@ function renderGroup() {
 // queue plays in order, and each song streams from its owner's phone (see musicqueue.js).
 
 const musicAudio = $('#music-audio');
-function playMusicIn(track) {
-  musicAudio.srcObject = new MediaStream([track]);
-  musicAudio.play().catch(() => { $('#btn-unblock').hidden = false; });
+const musicSink = new MusicSink(musicAudio); // rider ⇄ pillion: in sync, mutable on this phone (musicsync.js)
+function playMusicIn(track, receiver) {
+  musicSink.muted = !!S.queue?.localMuted;
+  musicSink.attach(track, receiver).catch(() => { $('#btn-unblock').hidden = false; });
+  syncPairMusic();
+}
+async function syncPairMusic() {
+  if (!S.link || S.link.state !== 'connected' || S.mode === 'group') return;
+  const info = await S.link.pathInfo().catch(() => null);
+  await musicSink.sync(info?.rttMs ?? 0);
+}
+
+// Mute the music on this phone only (Pause is for everyone).
+function setMusicMuted(muted) {
+  S.queue?.setLocalMuted(muted);
+  musicSink.setMuted(muted);
+  S.group?.setMusicMuted(muted);
+  renderMusic();
 }
 
 const otherRole = () => (S.role === 'rider' ? 'pillion' : 'rider');
@@ -625,6 +645,13 @@ function renderMusic() {
   all('[data-music-toggle]', (el) => { el.disabled = !allowed || (!now && !st?.history.length); });
   all('[data-music-vol]', (el) => { el.disabled = !allowed; });
   all('[data-music-locked]', (el) => { el.hidden = allowed; });
+  const muted = !!q?.localMuted;
+  all('[data-music-mute]', (el) => {
+    el.hidden = !now;
+    el.classList.toggle('muted', muted);
+    el.textContent = el.classList.contains('round') ? (muted ? '🔇' : '🔈') : (muted ? '🔇 Unmute on my phone' : '🔈 Mute on my phone');
+    el.setAttribute('aria-label', muted ? 'Unmute music on this phone' : 'Mute music on this phone only');
+  });
 
   // One list, top to bottom: played (dimmed) → now playing → up next (new songs go last).
   // Each song shows its rider's color; tap a song to play it (if the host allows you to).
@@ -776,6 +803,7 @@ $('#music-files').addEventListener('change', (e) => guard(() => {
   if (e.target.files.length) S.queue?.addFiles(e.target.files);
 })());
 all('[data-music-add]', (b) => { b.onclick = pickSongs; });
+all('[data-music-mute]', (b) => { b.onclick = (e) => { e.stopPropagation(); setMusicMuted(!S.queue?.localMuted); }; });
 all('[data-bt-test]', (b) => { b.onclick = btTestStart; });
 all('[data-music-toggle]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.togglePause(); }; });
 all('[data-music-next]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.skip(); }; });
@@ -914,16 +942,20 @@ async function joinQr() {
 
 function endCall(reason) {
   if (S.signal && reason == null) S.signal.send({ type: 'bye' }).catch(() => {});
+  // Tell the other phone we hung up, also when offline (data channel); give it a moment to go out.
+  const saidBye = reason == null && S.link?.sendData({ t: 'bye' });
+  const oldLink = S.link;
   clearTimeout(S.joinRetry);
   stopScan();
   S.queue?.close(); S.queue = null;
   clearTimeout(S.btTest); S.btTest = null; btStatus('');
   stopMediaButtons();
-  musicAudio.srcObject = null;
+  musicSink.close();
   S.group?.leave(); S.group = null;
   $('#btn-g-unblock').hidden = true;
   $('#group-msg').hidden = true;
-  S.link?.close(); S.link = null;
+  if (saidBye) setTimeout(() => oldLink.close(), 300); else oldLink?.close();
+  S.link = null;
   S.signal?.close(); S.signal = null;
   S.raw?.getTracks().forEach((t) => t.stop()); S.raw = null;
   S.gate?.close(); S.gate = null;
@@ -966,6 +998,15 @@ $('#btn-relay-save').onclick = () => {
   $('#relay-status').textContent = $('#relay-input').value.trim() ? 'Saved. Used from the next call.' : 'Cleared.';
 };
 
+// Tapping "BikeCom" in the header goes to the home page (asks first if that would end a call).
+$('#home-link').addEventListener('click', (e) => {
+  e.preventDefault();
+  if (current === 'home') return;
+  const inCall = current === 'call' || current === 'group';
+  if (inCall && !confirm(current === 'group' ? 'Leave the team call and go to the home page?' : 'Hang up and go to the home page?')) return;
+  endCall(null);
+});
+
 $('#btn-team-host').onclick = guard(hostTeam);
 $('#btn-team-join').onclick = () => showTeamJoin();
 $('#btn-team-go').onclick = guard(joinTeam);
@@ -1004,7 +1045,7 @@ document.querySelectorAll('[data-ride]').forEach((b) => { b.onclick = () => { $(
 $('#ride').onclick = () => { $('#ride').hidden = true; };
 document.querySelectorAll('[data-hangup]').forEach((b) => { b.onclick = () => endCall(null); });
 $('#btn-g-unblock').onclick = () => Promise.all([S.group?.resumeAudio(), S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-g-unblock').hidden = true; }).catch(fail);
-$('#btn-unblock').onclick = () => Promise.all([remoteAudio.play(), musicAudio.srcObject ? musicAudio.play() : null, S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
+$('#btn-unblock').onclick = () => Promise.all([remoteAudio.play(), musicAudio.srcObject ? musicSink.resume() : null, S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
 $('#btn-repair').onclick = guard(() => {
   S.everConnected = false;
   S.signal?.close(); S.signal = null;

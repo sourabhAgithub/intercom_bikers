@@ -1,6 +1,6 @@
 // Service worker: caches the whole app so it opens with no internet after one visit.
 // Bump VERSION whenever you change any file so phones pick up the update.
-const VERSION = 'bikecom-v16';
+const VERSION = 'bikecom-v19';
 const FILES = [
   './',
   'css/style.css',
@@ -15,6 +15,7 @@ const FILES = [
   'js/music.js',
   'js/musicqueue.js',
   'js/turn.js',
+  'js/musicsync.js',
   'js/voicegate.js',
   'js/voicegate-worklet.js',
   'img/ride-bg.svg',

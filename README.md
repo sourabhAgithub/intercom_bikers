@@ -44,6 +44,13 @@ stereo), then the next song's owner takes over. Works for rider ⇄ pillion and 
 - **⏮ Previous · ⏸ Pause / ▶ Resume · ⏭ Next** work for everyone, from any phone. Nothing switches on its
   own: music changes only when someone presses a button, and people talk over it at the shared
   *Music volume for everyone* (keep it low). Anyone can remove an upcoming song (×).
+- **🔈 Mute on my phone** silences the music on that phone only (also on the phone the song plays from);
+  **Pause** is for everyone. Also in Ride mode.
+- **In sync on every phone:** everyone hears the music about 0.4 s after the song's phone starts it. That
+  phone delays its own speaker by the same amount, and each receiving phone holds the music for the rest
+  (0.4 s minus its own network delay, re-measured every few seconds). Chrome/Android uses the browser's
+  built-in setting; Safari/iPhone adds the delay in the app. Tested: phones within ~10 ms of each other.
+  Tune with `musicSyncMs` in `js/config.js` (raise it if a slow network still lags behind).
 - **Tap any song** in the list (played or upcoming) to play it now; the rest keep their places.
 - **Rider colors:** each rider has their own color (a colored initial in the members list, a color strip
   and colored "Added by" on their songs), the same on every phone. In team calls each rider takes a color
@@ -111,6 +118,7 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `js/turn.js`: connection relay (TURN) setting, loading and test
 - `js/musicqueue.js`: shared music queue (sync between phones, hand-over between song owners)
 - `js/music.js`: plays this phone's songs and streams them to the call
+- `js/musicsync.js`: plays music from other phones in sync, per-phone mute
 - `js/voicegate.js`, `js/voicegate-worklet.js`: noise filter (sends sound only while you speak)
 - `img/ride-bg.svg`: Ride mode background
 - `js/qr.js`, `js/pack.js`: QR draw/scan and compression of the connection details

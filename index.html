@@ -17,7 +17,7 @@
 <body>
   <main id="app">
     <header class="top">
-      <h1>BikeCom</h1>
+      <h1><a href="./" id="home-link" class="brand" aria-label="BikeCom home">BikeCom</a></h1>
       <span id="net" class="pill">checking…</span>
     </header>
 
@@ -152,6 +152,7 @@
           <button class="small primary" data-music-toggle>⏸ Pause</button>
           <button class="small" data-music-next aria-label="Next song">⏭</button>
         </div>
+        <button class="small music-mute" data-music-mute hidden>🔈 Mute on my phone</button>
         <p class="music-locked" data-music-locked hidden>The host turned off music controls for you. You can still add songs.</p>
         <ol class="music-queue" data-music-queue></ol>
         <button class="big" data-music-add>Add songs<small>from this phone to the end of the list</small></button>
@@ -225,6 +226,7 @@
           <button class="small primary" data-music-toggle>⏸ Pause</button>
           <button class="small" data-music-next aria-label="Next song">⏭</button>
         </div>
+        <button class="small music-mute" data-music-mute hidden>🔈 Mute on my phone</button>
         <p class="music-locked" data-music-locked hidden>The host turned off music controls for you. You can still add songs.</p>
         <ol class="music-queue" data-music-queue></ol>
         <button class="big" data-music-add>Add songs<small>from this phone to the end of the list</small></button>
@@ -255,6 +257,7 @@
         <button data-music-prev aria-label="Previous song">⏮</button>
         <button data-music-toggle class="play">⏸</button>
         <button data-music-next aria-label="Next song">⏭</button>
+        <button data-music-mute class="round" aria-label="Mute music on this phone only">🔈</button>
       </div>
     </div>
     <div class="ride-exit">tap anywhere to exit ride mode</div>

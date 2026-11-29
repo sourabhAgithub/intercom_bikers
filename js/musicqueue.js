@@ -39,6 +39,14 @@ export class MusicQueue extends EventTarget {
     this.files = new Map(); // entry id → File (only our own songs)
     this.counter = 0;
     this.player = null;
+    this.localMuted = false; // this phone only (see setLocalMuted)
+  }
+
+  // Mute the music on this phone only (also when the song is playing from this phone).
+  setLocalMuted(muted) {
+    this.localMuted = muted;
+    this.player?.setLocalMuted(muted);
+    this.emit('change');
   }
 
   get keeper() { return [this.me, ...this.t.members()].sort()[0]; }
@@ -210,6 +218,7 @@ export class MusicQueue extends EventTarget {
       if (!file) { this.request({ t: 'mq-skip', id: now.id }); return; } // e.g. page was reloaded
       const p = this.ensurePlayer();
       p.setVolume(volume);
+      p.setLocalMuted(this.localMuted);
       if (p.entryId !== now.id) {
         p.playFile(file, now.id).catch(() => this.request({ t: 'mq-ended', id: now.id }));
         this.t.setMusicTrack(p.track);

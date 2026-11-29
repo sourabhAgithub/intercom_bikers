@@ -103,7 +103,7 @@ export class VoiceLink extends EventTarget {
     });
     this.pc.addEventListener('track', (e) => {
       const kind = this.pc.getTransceivers().indexOf(e.transceiver) === 1 ? 'music' : 'voice';
-      this.emit('track', { track: e.track, kind });
+      this.emit('track', { track: e.track, kind, receiver: e.receiver });
     });
     this.pc.addEventListener('connectionstatechange', () => this.emit('state', this.pc.connectionState));
     this.trackAttached = false;
