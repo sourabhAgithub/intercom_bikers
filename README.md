@@ -12,11 +12,16 @@ It's free, needs no accounts or build step, and the code is plain HTML/JS.
 | Voice route | Phone ⇄ phone (local Wi-Fi if on the hotspot, otherwise over the internet) | Phone ⇄ phone over the hotspot Wi-Fi |
 | Drop recovery | Automatic re-pair through the relay | "Re-pair with QR" button |
 
-**Group call (online only):** under *Online code*, pick **Group call**. Everyone enters the same 6-letter
-**team code** (tap *New code* to make one, or keep a fixed code for your riding group) and taps **Connect to team**.
-There's no host: whoever connects first waits, and the rest join in. The code is remembered. Each phone links directly to every other phone (a mesh), so
-it works best with up to ~6 people. Members who drop out reconnect automatically, and anyone gone for 45 s is
-removed from the list. Opening `…/#group=CODE` pre-fills the code.
+**Group call (online only):** under *Online code*, pick **Group call**.
+- One rider taps **Host a team call**. The call screen shows the 6-letter team code, an **invite QR** and a
+  **Share invite link** button (WhatsApp, SMS, Quick Share…).
+- Others tap **Join a team call** and **scan the invite QR** (or type the code), or just scan the QR with the
+  phone's camera / tap the shared link: BikeCom opens with the code filled in, one tap to join.
+- Each phone links directly to every other phone (a mesh), so it works best with up to ~6 people. There's no
+  real host under the hood: the call keeps going if the host leaves. Members who drop out reconnect
+  automatically; anyone gone for 45 s is removed from the list.
+- Phones find each other through the free ntfy.sh relay, which has a daily message limit per internet
+  connection. If it's reached, the call screen says so: switch to mobile data, or use Offline QR.
 
 **Noise filter (voice gate):** each phone sends sound only while its rider is talking, and silence otherwise,
 so wind and engine noise don't play in everyone's ear. Tap *Noise filter* on the call screen to cycle

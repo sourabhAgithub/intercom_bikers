@@ -24,6 +24,8 @@ const S = {
   speaking: null,    // true/false from the gate, null when the filter is off
   remoteTalking: false, // the other side is talking (from the gate), used to dip shared music
   queue: null,       // MusicQueue: the shared music queue for this call
+  relayError: null,  // group: the relay refused a message (e.g. daily limit), shown on the call screen
+  inviteClosed: false, // group: invite box folded away after the first rider joined
   musicMuted: false, // don't play the music on this phone
   link: null,        // VoiceLink
   signal: null,      // OnlineSignal (online mode only)
@@ -317,7 +319,7 @@ async function joinOnline() {
   let gap = 5000;
   const knock = () => {
     if (!S.signal || S.everConnected) return;
-    if (!S.session) S.signal.send({ type: 'join' }).catch(() => {}); // no offer received yet
+    if (!S.session) S.signal.send({ type: 'join' }).catch((e) => { if (current === 'join-online') setStatus('⚠️ ' + e.message); }); // no offer yet
     gap = Math.min(60000, gap * 1.5);
     S.joinRetry = setTimeout(knock, gap);
   };
@@ -343,28 +345,39 @@ async function onPillionMessage(m) {
 
 /* ---------------- GROUP call (online) ---------------- */
 
+// The name box on the visible screen (home when hosting, the join screen when joining).
 function groupName() {
-  const name = $('#group-name').value.trim().slice(0, 20);
+  const el = document.querySelector(`#screen-${current} [data-name]`) || $('#group-name');
+  const name = el.value.trim().slice(0, 20);
+  document.querySelectorAll('[data-name]').forEach((o) => { o.value = name; });
   try { localStorage.setItem('bikecom-name', name); } catch { /* storage blocked: fine */ }
   return name;
 }
 
+const inviteLink = (code) => `${location.origin}${location.pathname}#group=${code}`;
+
 async function startGroup(code) {
+  const name = groupName();
+  try { localStorage.setItem('bikecom-team', code); } catch { /* storage blocked */ }
   S.role = 'member'; S.mode = 'group';
+  S.relayError = null;
   await ensureMic();
   requestWake();
   $('#group-code').textContent = code;
+  drawQr($('#invite-qr'), inviteLink(code));
+  $('#invite').open = true;
+  S.inviteClosed = false;
   $('#roster').innerHTML = '';
   $('#group-msg').hidden = true;
   show('group');
   setStatus('Connecting to relay…');
   S.group?.leave();
-  const group = new GroupCall(code, S.stream, groupName());
+  const group = new GroupCall(code, S.stream, name);
   S.group = group;
   group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
   group.addEventListener('track', (e) => { if (e.detail.kind === 'voice') S.gate?.addRemote(e.detail.track); });
   group.setMusicMuted(S.musicMuted);
-  newQueue(group.id, groupName() || 'Rider ' + group.id.slice(0, 3).toUpperCase(), {
+  newQueue(group.id, name || 'Rider ' + group.id.slice(0, 3).toUpperCase(), {
     members: () => group.memberIds(),
     reachable: () => group.reachableIds(),
     send: (id, msg) => group.sendTo(id, msg),
@@ -373,19 +386,73 @@ async function startGroup(code) {
   group.addEventListener('data', (e) => S.queue?.onMessage(e.detail.from, e.detail.msg));
   group.addEventListener('members', () => S.queue?.membersChanged());
   group.addEventListener('blocked', () => { $('#btn-g-unblock').hidden = false; });
+  group.addEventListener('relayerror', (e) => { if (S.group === group) { S.relayError = e.detail; renderGroup(); } });
   await group.start();
   renderGroup();
 }
 
-// One button for everyone: whoever connects first just waits; the rest find them by the same code.
-async function connectTeam() {
+// Host: make a new code and open the call; the call screen shows the code, invite QR and share button.
+// (Under the hood everyone is equal, so the call keeps going even if the host leaves.)
+const hostTeam = () => startGroup(newRoomCode());
+
+// Join: scan the host's invite QR, or type the code.
+function showTeamJoin(code) {
+  show('team-join');
+  setStatus('');
+  if (code) $('#team-code').value = normaliseCode(code);
+  else try { $('#team-code').value = normaliseCode(localStorage.getItem('bikecom-team')); } catch { /* storage blocked */ }
+  highlightJoin();
+}
+// Highlight "Join" once a full code is there; otherwise "Scan" is the main action.
+function highlightJoin() {
+  const ready = normaliseCode($('#team-code').value).length === 6;
+  $('#btn-team-go').classList.toggle('primary', ready);
+  $('#btn-team-scan').classList.toggle('primary', !ready);
+}
+
+async function joinTeam() {
   const code = normaliseCode($('#team-code').value);
   if (code.length !== 6) {
     $('#team-code').focus();
-    return setStatus(code ? 'The team code has 6 letters/numbers.' : 'Enter your team code, or tap "New code" and share it.');
+    return setStatus(code ? 'The team code has 6 letters/numbers.' : 'Scan the invite QR, or type the 6-letter code from the host.');
   }
-  try { localStorage.setItem('bikecom-team', code); } catch { /* storage blocked */ }
+  stopScan();
   await startGroup(code);
+}
+
+// Accepts an invite link ("…#group=ABC123") or a bare code.
+function codeFromInvite(text) {
+  const m = String(text).match(/[#&?]group=([A-Za-z0-9]{6})/) || String(text).trim().match(/^([A-Za-z0-9]{6})$/);
+  return m ? normaliseCode(m[1]) : null;
+}
+
+async function scanInvite() {
+  stopScan();
+  $('#team-scan-box').hidden = false;
+  setStatus("Point the camera at the host's invite QR…");
+  S.scanner = scanQr($('#team-scan-video'));
+  let text;
+  try { text = await S.scanner.promise; } catch (e) {
+    $('#team-scan-box').hidden = true;
+    if (e.message === 'cancelled') return;
+    throw e;
+  } finally { S.scanner = null; }
+  $('#team-scan-box').hidden = true;
+  const code = codeFromInvite(text);
+  if (!code) return setStatus("That QR isn't a BikeCom team invite.");
+  $('#team-code').value = code;
+  await joinTeam();
+}
+
+async function shareInvite() {
+  const code = $('#group-code').textContent;
+  const url = inviteLink(code);
+  const text = `Join my BikeCom team call. Code: ${code}`;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'BikeCom team call', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  await navigator.clipboard?.writeText(`${text}\n${url}`);
+  setStatus('Invite link copied. Paste it to your riders.');
 }
 
 const STATE_LABEL = {
@@ -421,8 +488,14 @@ function renderGroup() {
   if (current === 'group') setStatus(total ? text : 'Share the code. Waiting for others to join…');
   renderRide('Group · ' + text, level);
 
+  // Fold the invite away once someone has joined (riders can open it again to invite more).
+  if (ok > 0 && !S.inviteClosed) { $('#invite').open = false; S.inviteClosed = true; }
+
   const msg = $('#group-msg');
-  if (total + 1 > CONFIG.groupSoftMax) {
+  if (S.relayError) {
+    msg.textContent = '⚠️ ' + S.relayError.message;
+    msg.hidden = false;
+  } else if (total + 1 > CONFIG.groupSoftMax) {
     msg.textContent = `${total + 1} people in the group. Each phone sends its voice to everyone, so with this many the sound may break up on weak mobile data.`;
     msg.hidden = false;
   } else if (!navigator.onLine) {
@@ -634,7 +707,7 @@ async function startScan() {
   $('#scan-box').hidden = true;
   await handleCode(text);
 }
-function stopScan() { S.scanner?.stop(); S.scanner = null; $('#scan-box').hidden = true; }
+function stopScan() { S.scanner?.stop(); S.scanner = null; $('#scan-box').hidden = true; $('#team-scan-box').hidden = true; }
 async function handleCode(text) {
   if (!S.qrHandler) return;
   let data;
@@ -722,10 +795,19 @@ $('#btn-join').onclick = guard(() => {
 });
 $('#btn-join-go').onclick = guard(joinOnline);
 $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(joinOnline)(); });
-$('#btn-team-go').onclick = guard(connectTeam);
-$('#btn-team-new').onclick = () => { $('#team-code').value = newRoomCode(); setStatus('New code made. Share it with your team, then tap Connect.'); };
-$('#team-code').addEventListener('input', (e) => { e.target.value = normaliseCode(e.target.value); });
-$('#team-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(connectTeam)(); });
+document.querySelectorAll('[data-name]').forEach((el) => el.addEventListener('input', () => {
+  document.querySelectorAll('[data-name]').forEach((o) => { if (o !== el) o.value = el.value; });
+}));
+$('#btn-team-host').onclick = guard(hostTeam);
+$('#btn-team-join').onclick = () => showTeamJoin();
+$('#btn-team-go').onclick = guard(joinTeam);
+$('#btn-team-scan').onclick = guard(scanInvite);
+$('#btn-invite-share').onclick = guard(shareInvite);
+$('#team-code').addEventListener('input', (e) => {
+  e.target.value = normaliseCode(e.target.value);
+  highlightJoin();
+});
+$('#team-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(joinTeam)(); });
 $('#join-code').addEventListener('input', (e) => { e.target.value = normaliseCode(e.target.value); });
 document.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = () => endCall(null); });
 
@@ -768,14 +850,15 @@ document.querySelector(`input[name=mode][value=${navigator.onLine ? 'online' : '
 updateModeHint();
 const hash = new URLSearchParams(location.hash.slice(1));
 if (hash.get('room')) $('#join-code').value = normaliseCode(hash.get('room'));
-try { $('#team-code').value = normaliseCode(localStorage.getItem('bikecom-team')); } catch { /* storage blocked */ }
-if (hash.get('group')) {
-  $('#team-code').value = normaliseCode(hash.get('group'));
+try { const n = localStorage.getItem('bikecom-name') || ''; document.querySelectorAll('[data-name]').forEach((el) => { el.value = n; }); } catch { /* storage blocked */ }
+if (codeFromInvite(location.hash)) {
+  // Opened from an invite link / QR: go straight to "Join team call" with the code filled in.
   document.querySelector('input[name=mode][value=online]').checked = true;
   document.querySelector('input[name=kind][value=group]').checked = true;
   updateModeHint();
+  showTeamJoin(codeFromInvite(location.hash));
+  history.replaceState(null, '', location.pathname + location.search); // don't rejoin on reload
 }
-try { $('#group-name').value = localStorage.getItem('bikecom-name') || ''; } catch { /* storage blocked */ }
 try { const g = localStorage.getItem('bikecom-gate'); if (GATE_MODES.includes(g)) S.gateMode = g; } catch { /* storage blocked */ }
 renderGate();
 renderMusic();

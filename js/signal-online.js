@@ -3,6 +3,10 @@
 // messages to swap the offer/answer. Only connection details pass through it, never voice.
 import { CONFIG } from './config.js';
 
+export const RELAY_LIMIT = 'The free pairing relay (ntfy.sh) has reached its daily limit for this internet connection, '
+  + 'so phones can\'t find each other through it right now. Switch this phone to mobile data and try again, '
+  + 'or use Offline QR (rider ⇄ pillion).';
+
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid misreading
 
 export function newRoomCode() {
@@ -49,6 +53,7 @@ export class OnlineSignal extends EventTarget {
       method: 'POST',
       body: JSON.stringify({ ...msg, from: this.id }),
     });
+    if (res.status === 429) throw new Error(RELAY_LIMIT);
     if (!res.ok) throw new Error(`Relay error ${res.status}`);
   }
 

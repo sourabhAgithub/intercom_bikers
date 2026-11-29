@@ -48,18 +48,12 @@
       </div>
 
       <div id="group-actions" class="actions" hidden>
-        <div class="field">
-          <span class="label">Team code: everyone in the team uses the same one</span>
-          <div class="code-row">
-            <input id="team-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
-            <button id="btn-team-new" class="small" type="button">New code</button>
-          </div>
-        </div>
         <label class="field">
           <span class="label">Your name (shown to the team)</span>
-          <input id="group-name" class="text-input" maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
+          <input id="group-name" class="text-input" data-name maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
         </label>
-        <button id="btn-team-go" class="big primary">Connect to team<small>talk with everyone on this code</small></button>
+        <button id="btn-team-host" class="big primary">Host a team call<small>get a code and invite your riders</small></button>
+        <button id="btn-team-join" class="big">Join a team call<small>scan or enter the host's code</small></button>
       </div>
       <p class="status" data-status></p>
 
@@ -88,12 +82,41 @@
       <button class="link" data-cancel>Cancel</button>
     </section>
 
+    <!-- GROUP CALL: JOIN -->
+    <section id="screen-team-join" class="screen" hidden>
+      <p class="lead">Join a team call</p>
+      <button id="btn-team-scan" class="big primary">Scan the invite QR<small>on the host's screen</small></button>
+      <div id="team-scan-box" class="scan-box" hidden>
+        <video id="team-scan-video" playsinline muted></video>
+        <div class="scan-frame"></div>
+      </div>
+      <div class="field">
+        <span class="label">…or enter the team code</span>
+        <input id="team-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
+      </div>
+      <label class="field">
+        <span class="label">Your name (shown to the team)</span>
+        <input id="join-name" class="text-input" data-name maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
+      </label>
+      <button id="btn-team-go" class="big">Join team call</button>
+      <p class="status" data-status></p>
+      <button class="link" data-cancel>Back</button>
+    </section>
+
     <!-- GROUP CALL -->
     <section id="screen-group" class="screen" hidden>
       <div class="group-code-box">
-        <span class="label">Team code: share it so others can connect</span>
+        <span class="label">Team code</span>
         <div id="group-code" class="code">------</div>
       </div>
+      <details id="invite" class="invite" open>
+        <summary>Invite riders</summary>
+        <div class="invite-body">
+          <div class="invite-qr"><canvas id="invite-qr"></canvas></div>
+          <p class="hint">Riders scan this with their phone camera (or in BikeCom: <b>Join a team call → Scan</b>), or type the code above.</p>
+          <button id="btn-invite-share" class="big primary">Share invite link<small>WhatsApp, SMS, Quick Share…</small></button>
+        </div>
+      </details>
       <p class="status" data-status></p>
       <ul id="roster" class="roster"></ul>
       <div id="group-msg" class="callout" hidden></div>

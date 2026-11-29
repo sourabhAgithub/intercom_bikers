@@ -15,6 +15,7 @@ import { OnlineSignal } from './signal-online.js';
 import { pack, unpack } from './pack.js';
 
 /** Events: 'change' (roster or a link state changed), 'members' (someone joined/left/reconnected),
+ *  'relayerror' (detail: Error: the relay refused a message, e.g. its daily limit),
  *  'blocked' (browser blocked autoplay), 'track' (detail: { track, kind: 'voice' | 'music' }),
  *  'data' (detail: { from, msg }: an app message from a member, e.g. the shared music queue) */
 export class GroupCall extends EventTarget {
@@ -62,7 +63,11 @@ export class GroupCall extends EventTarget {
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
-  send(msg) { return this.signal.send(msg).catch(() => {}); }
+  send(msg) {
+    return this.signal.send(msg)
+      .then(() => { if (this.relayError) { this.relayError = null; this.emit('relayerror', null); } })
+      .catch((e) => { this.relayError = e; this.emit('relayerror', e); });
+  }
 
   hello(to) {
     this.lastHello = Date.now();

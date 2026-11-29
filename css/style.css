@@ -27,6 +27,12 @@ h1::first-letter { color: var(--accent); }
 
 .screen { display: flex; flex-direction: column; gap: 14px; }
 .screen[hidden], .actions[hidden], .field[hidden] { display: none; }
+.invite { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+.invite summary { cursor: pointer; font-weight: 600; }
+.invite-body { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.invite-qr { background: #fff; border-radius: 12px; padding: 10px; width: 62%; max-width: 240px; align-self: center; }
+.invite-qr canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.invite .hint { margin: 0; text-align: center; }
 .code-row { display: flex; gap: 10px; align-items: stretch; }
 .code-row .code-input { flex: 1; min-width: 0; font-size: 28px; padding: 12px; }
 .code-row button { flex: none; }
