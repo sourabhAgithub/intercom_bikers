@@ -102,6 +102,32 @@
         <button class="small" data-gate>Noise filter: Normal</button>
       </div>
       <button id="btn-g-unblock" class="big primary" hidden>Tap to enable sound</button>
+      <div class="music" data-music>
+        <div class="music-head">
+          <span class="music-icon" aria-hidden="true">♫</span>
+          <div class="music-text">
+            <div class="music-title" data-music-title>Music</div>
+            <div class="music-sub" data-music-sub>Add songs from your phone. Everyone can add to the queue.</div>
+          </div>
+        </div>
+        <div class="music-controls" data-music-now hidden>
+          <button class="small" data-music-toggle>⏸ Pause</button>
+          <button class="small" data-music-skip>⏭ Skip</button>
+        </div>
+        <div class="row">
+          <button class="big" data-music-add>Add songs<small>from this phone to the queue</small></button>
+          <button class="big" data-music-mute hidden>Mute music</button>
+        </div>
+        <div class="music-next" data-music-next-head hidden>Up next</div>
+        <ol class="music-queue" data-music-queue></ol>
+        <div class="music-settings" data-music-settings hidden>
+          <button class="small" data-music-talk>While someone talks: music off</button>
+          <label class="music-vol">
+            <span>Music volume for everyone</span>
+            <input type="range" min="0" max="100" value="35" data-music-vol>
+          </label>
+        </div>
+      </div>
       <div class="row">
         <button class="big" data-mute>Mute mic</button>
         <button class="big primary" data-ride>Ride mode</button>
@@ -150,6 +176,32 @@
       </div>
       <button id="btn-repair" class="big primary" hidden>Re-pair with QR</button>
       <button id="btn-unblock" class="big primary" hidden>Tap to enable sound</button>
+      <div class="music" data-music>
+        <div class="music-head">
+          <span class="music-icon" aria-hidden="true">♫</span>
+          <div class="music-text">
+            <div class="music-title" data-music-title>Music</div>
+            <div class="music-sub" data-music-sub>Add songs from your phone. Everyone can add to the queue.</div>
+          </div>
+        </div>
+        <div class="music-controls" data-music-now hidden>
+          <button class="small" data-music-toggle>⏸ Pause</button>
+          <button class="small" data-music-skip>⏭ Skip</button>
+        </div>
+        <div class="row">
+          <button class="big" data-music-add>Add songs<small>from this phone to the queue</small></button>
+          <button class="big" data-music-mute hidden>Mute music</button>
+        </div>
+        <div class="music-next" data-music-next-head hidden>Up next</div>
+        <ol class="music-queue" data-music-queue></ol>
+        <div class="music-settings" data-music-settings hidden>
+          <button class="small" data-music-talk>While someone talks: music off</button>
+          <label class="music-vol">
+            <span>Music volume for everyone</span>
+            <input type="range" min="0" max="100" value="35" data-music-vol>
+          </label>
+        </div>
+      </div>
       <div class="row">
         <button class="big" data-mute>Mute mic</button>
         <button class="big primary" data-ride>Ride mode</button>
@@ -162,10 +214,13 @@
   <!-- Ride mode: a dark picture while the screen stays awake (dark pixels save battery on OLED) -->
   <div id="ride" hidden>
     <div class="ride-info"><span id="ride-dot" class="dot"></span><span id="ride-text"></span></div>
+    <button id="ride-music" class="ride-music" hidden>♫ Music on</button>
     <div class="ride-exit">tap anywhere to exit ride mode</div>
   </div>
 
   <audio id="remote-audio" autoplay playsinline></audio>
+  <audio id="music-audio" autoplay playsinline></audio>
+  <input type="file" id="music-files" accept="audio/*" multiple hidden>
   <div id="group-audio" hidden></div>
 </body>
 </html>

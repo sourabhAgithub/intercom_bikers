@@ -21,6 +21,9 @@ export const CONFIG = {
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
 
+  // Shared music is sent in stereo at this bitrate (voice uses Opus defaults, ~32 kbps mono).
+  musicBitrate: 96000,
+
   // How long to wait for connection candidates before sending the offer/answer.
   iceGatherTimeoutMs: 3000,
 

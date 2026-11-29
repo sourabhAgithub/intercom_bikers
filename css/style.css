@@ -87,6 +87,29 @@ button[hidden] { display: none; }
 @keyframes blink { 50% { opacity: .3; } }
 .callout { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 12px; padding: 12px; font-size: 14px; }
 .callout[hidden] { display: none; }
+.music { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.music-head { display: flex; gap: 12px; align-items: center; }
+.music-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: 22px; background: var(--line); color: var(--accent); flex: none; }
+.music.on .music-icon { background: var(--accent); color: #1a1200; }
+.music-text { min-width: 0; }
+.music-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-sub { font-size: 13px; color: var(--muted); }
+.music-controls { display: flex; gap: 8px; }
+.music-controls button { flex: 1; font-size: 16px; padding: 12px 0; font-weight: 600; }
+.music-controls[hidden], .music-settings[hidden], .music-next[hidden] { display: none; }
+.music-next { font-size: 13px; color: var(--muted); margin-bottom: -6px; }
+.music-queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.music-queue:empty { display: none; }
+.music-queue li { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 8px 8px 12px; }
+.music-queue .n { color: var(--muted); font-size: 13px; width: 1.4em; flex: none; }
+.music-queue .t { flex: 1; min-width: 0; }
+.music-queue .t b { display: block; font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-queue .t small { color: var(--muted); font-size: 12px; }
+.music-queue button { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 8px; font-size: 18px; line-height: 1; color: var(--muted); }
+.music-settings { display: flex; flex-direction: column; gap: 10px; }
+.music-vol { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.music-vol input { width: 100%; accent-color: var(--accent); }
+[data-music-mute].muted { background: var(--bad); border-color: var(--bad); color: #fff; }
 .gate-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .vu { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .vu::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; transition: background .1s; }
@@ -100,4 +123,8 @@ button[hidden] { display: none; }
 #ride[hidden] { display: none; }
 .ride-info { display: flex; gap: 10px; align-items: center; color: rgba(255,255,255,.8); font-size: 15px; text-shadow: 0 1px 3px #000; }
 .ride-info .dot { width: 10px; height: 10px; box-shadow: none; }
+.ride-music { align-self: center; margin-top: auto; margin-bottom: 18px; padding: 22px 34px; font-size: 22px; font-weight: 700;
+  border-radius: 999px; background: rgba(14,16,20,.72); color: #fff; border: 2px solid rgba(255,255,255,.35); backdrop-filter: blur(4px); }
+.ride-music.on { background: var(--accent); color: #1a1200; border-color: var(--accent); }
+.ride-music[hidden] { display: none; }
 .ride-exit { text-align: center; color: rgba(255,255,255,.45); font-size: 13px; text-shadow: 0 1px 3px #000; }

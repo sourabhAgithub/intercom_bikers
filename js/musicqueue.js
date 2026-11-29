@@ -1,0 +1,183 @@
+// Shared music queue, like a Spotify Jam but with songs stored on the phones.
+//
+// Everyone can add songs from their own phone. Song files never leave their owner's phone: when a
+// song's turn comes, its owner's phone plays it and streams it to everyone (music.js), then the next
+// song's owner takes over.
+//
+// One phone keeps the master copy of the queue: the "keeper", which is simply the member with the
+// smallest id, so every phone agrees without voting. Others send requests (add, skip, pause, …) to
+// the keeper; the keeper applies them and sends the new queue to everyone. If the keeper leaves,
+// the next smallest id takes over from its last copy.
+//
+// Messages over each link's data channel:
+//   mq-state {state}  keeper → everyone
+//   mq-add {entries} · mq-remove {id} · mq-skip {id} · mq-ended {id} · mq-pause {paused}
+//   mq-set {key, value}  (volume, talk)   member → keeper
+import { MusicPlayer } from './music.js';
+
+/**
+ * transport: {
+ *   members(): ids of everyone else in the call (even if briefly disconnected)
+ *   reachable(): ids we can send to right now
+ *   send(id, msg), setMusicTrack(track | null)
+ * }
+ * Events: 'change' (queue, playback or settings changed), 'blocked' (tap needed to start a song)
+ */
+export class MusicQueue extends EventTarget {
+  constructor(myId, myName, transport) {
+    super();
+    this.me = myId;
+    this.myName = myName;
+    this.t = transport;
+    this.state = { v: 0, queue: [], now: null, paused: false, volume: 0.35, talk: 'mute' };
+    this.files = new Map(); // entry id → File (only our own songs)
+    this.counter = 0;
+    this.player = null;
+    this.muted = false;     // this phone only
+  }
+
+  get keeper() { return [this.me, ...this.t.members()].sort()[0]; }
+  get isKeeper() { return this.keeper === this.me; }
+
+  emit(type) { this.dispatchEvent(new Event(type)); }
+
+  // Create the player inside a tap so the browser lets it make sound later.
+  ensurePlayer() {
+    if (this.player) return this.player;
+    this.player = new MusicPlayer();
+    this.player.addEventListener('ended', () => {
+      if (this.player.entryId) this.request({ t: 'mq-ended', id: this.player.entryId });
+    });
+    this.player.addEventListener('blocked', () => this.emit('blocked'));
+    this.player.unlock();
+    return this.player;
+  }
+
+  /* ---------- actions from this phone ---------- */
+
+  addFiles(files) {
+    const entries = [];
+    for (const f of files) {
+      if (!f.type.startsWith('audio/') && !/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(f.name)) continue;
+      const id = `${this.me.slice(0, 8)}-${Date.now().toString(36)}-${++this.counter}`;
+      this.files.set(id, f);
+      entries.push({ id, owner: this.me, by: this.myName, title: f.name.replace(/\.[^.]+$/, '') });
+    }
+    if (!entries.length) throw new Error('No audio files picked. Choose MP3, M4A, WAV or similar.');
+    this.request({ t: 'mq-add', entries });
+    return entries.length;
+  }
+  remove(id) { this.request({ t: 'mq-remove', id }); }
+  skip() { if (this.state.now) this.request({ t: 'mq-skip', id: this.state.now.id }); }
+  setPaused(paused) { this.request({ t: 'mq-pause', paused }); }
+  togglePause() { this.setPaused(!this.state.paused); }
+  set(key, value) { this.request({ t: 'mq-set', key, value }); }
+  setMuted(muted) { this.muted = muted; this.emit('change'); }
+
+  request(msg) {
+    if (this.isKeeper) this.apply(msg, this.me);
+    else this.t.send(this.keeper, msg);
+  }
+
+  /* ---------- messages from other phones ---------- */
+
+  onMessage(from, msg) {
+    if (!msg?.t?.startsWith('mq-')) return;
+    if (msg.t === 'mq-state') {
+      // Trust the keeper; otherwise only take a newer copy (e.g. while views of who's keeper differ).
+      if (from === this.keeper || msg.state.v > this.state.v) {
+        this.state = msg.state;
+        this.sync();
+      }
+    } else if (this.isKeeper) {
+      this.apply(msg, from);
+    } else {
+      this.t.send(this.keeper, msg); // sent to us by mistake (keeper just changed): pass it on
+    }
+  }
+
+  // Someone joined, left or reconnected.
+  membersChanged() {
+    if (!this.isKeeper) return;
+    const here = new Set([this.me, ...this.t.members()]);
+    const s = this.state;
+    const before = s.queue.length;
+    s.queue = s.queue.filter((e) => here.has(e.owner)); // songs of people who left can't be played
+    let changed = s.queue.length !== before;
+    if (s.now && !here.has(s.now.owner)) { this.advance(); changed = true; }
+    if (changed) s.v++;
+    this.broadcast(); // also gives newcomers the current queue
+    this.sync();
+  }
+
+  /* ---------- keeper logic ---------- */
+
+  apply(msg, from) {
+    const s = this.state;
+    switch (msg.t) {
+      case 'mq-add':
+        s.queue.push(...(msg.entries || []).filter((e) => e.owner === from).slice(0, 200));
+        if (!s.now) this.advance();
+        break;
+      case 'mq-remove':
+        s.queue = s.queue.filter((e) => e.id !== msg.id);
+        break;
+      case 'mq-skip':
+      case 'mq-ended':
+        if (s.now?.id === msg.id) this.advance();
+        break;
+      case 'mq-pause':
+        if (s.now) s.paused = !!msg.paused;
+        break;
+      case 'mq-set':
+        if (msg.key === 'volume') s.volume = Math.max(0, Math.min(1, Number(msg.value) || 0));
+        if (msg.key === 'talk') s.talk = msg.value === 'dip' ? 'dip' : 'mute';
+        break;
+      default:
+        return;
+    }
+    s.v++;
+    this.broadcast();
+    this.sync();
+  }
+
+  advance() {
+    this.state.now = this.state.queue.shift() || null;
+    this.state.paused = false;
+  }
+
+  broadcast() {
+    for (const id of this.t.reachable()) this.t.send(id, { t: 'mq-state', state: this.state });
+  }
+
+  /* ---------- play our own song when it's our turn ---------- */
+
+  sync() {
+    const { now, paused, volume, talk } = this.state;
+    const mine = now && now.owner === this.me;
+    if (mine) {
+      const file = this.files.get(now.id);
+      if (!file) { this.request({ t: 'mq-skip', id: now.id }); return; } // e.g. page was reloaded
+      const p = this.ensurePlayer();
+      p.setVolume(volume);
+      p.setTalkMode(talk);
+      if (p.entryId !== now.id) {
+        p.playFile(file, now.id).catch(() => this.request({ t: 'mq-ended', id: now.id }));
+        this.t.setMusicTrack(p.track);
+      }
+      p.setPaused(paused);
+    } else if (this.player?.entryId) {
+      this.player.stop();
+      this.t.setMusicTrack(null);
+    }
+    this.emit('change');
+  }
+
+  get playingHere() { return !!(this.player?.entryId && this.state.now?.owner === this.me); }
+
+  close() {
+    this.player?.close();
+    this.player = null;
+    this.files.clear();
+  }
+}

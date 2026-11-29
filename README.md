@@ -21,10 +21,29 @@ removed from the list. Opening `…/#group=CODE` pre-fills the code.
 **Noise filter (voice gate):** each phone sends sound only while its rider is talking, and silence otherwise,
 so wind and engine noise don't play in everyone's ear. Tap *Noise filter* on the call screen to cycle
 **Normal** (default) → **Strong** (for loud wind; may clip soft speech) → **Off**. The dot next to it shows
-*Speaking* / *Quiet*. It runs on the audio thread (`js/voicegate-worklet.js`), so it keeps working with the screen locked.
+*Speaking* / *Quiet*.
+It also stops **echo** between a rider and pillion sitting close together: it learns how loud its own wearer
+sounds (a headset mic hears its wearer far louder than the person behind), and while the other phone is
+talking it needs a clearly louder voice to open, so the partner's voice leaking into your mic isn't sent back
+to them. If you still hear your own voice coming back (common when testing without helmets, or on phone
+speakers), switch both phones to **Strong**. It runs on the audio thread (`js/voicegate-worklet.js`), so it keeps working with the screen locked.
 
 **Offline codes are short:** only the few connection fields a hotspot call needs are sent (~130–180 characters
 instead of ~1000), so the QR is about 3× coarser and scans quickly. See `js/compact.js`. Old long codes are still accepted.
+
+**Shared music queue (like a Spotify Jam, with songs on the phones):** on the call screen, anyone taps
+**Add songs** and picks songs stored on their phone (MP3, M4A, WAV…). Everyone sees one shared queue with who
+added each song, and anyone can **Pause**, **Skip** or remove (×) songs. Song files never leave their phone:
+when a song's turn comes, its owner's phone plays it and streams it to everyone (96 kbps stereo), then the next
+song's owner takes over. Works for rider ⇄ pillion and team calls, online or offline.
+- While anyone talks the music goes **off** (or **lower**; tap *While someone talks* to switch), then fades back.
+- *Music volume for everyone*, **Mute music** (just this phone), a big **Music on/off** button in Ride mode,
+  and headset/lock-screen play/pause/next buttons (where the headset sends them to the browser during a call).
+- One phone keeps the master copy of the queue (the member with the smallest id); if it leaves, the next takes
+  over. Songs added by someone who leaves the call are dropped, since their phone has the files.
+- Limits: only files on the phones (browsers can't capture Spotify/YouTube Music); over Bluetooth headsets the
+  music sounds like call quality, because Bluetooth switches to its call mode while the mic is in use; spoken
+  commands aren't supported (phone browsers can't run speech recognition alongside the call's mic).
 
 **Recommended ride setup:** rider turns on their **hotspot**, pillion connects to it, then pair (either method).
 The call screen should say **"Local Wi-Fi"**. With that route the call survives dead zones, because it
@@ -62,6 +81,8 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `js/rtc.js`: WebRTC voice link (non-trickle ICE, Opus, route detection)
 - `js/signal-online.js`: online pairing over ntfy.sh
 - `js/group.js`: group call (mesh of voice links, roster, auto-reconnect)
+- `js/musicqueue.js`: shared music queue (sync between phones, hand-over between song owners)
+- `js/music.js`: plays this phone's songs and streams them to the call
 - `js/voicegate.js`, `js/voicegate-worklet.js`: noise filter (sends sound only while you speak)
 - `img/ride-bg.svg`: Ride mode background
 - `js/qr.js`, `js/pack.js`: QR draw/scan and compression of the connection details

@@ -14,7 +14,9 @@ import { VoiceLink } from './rtc.js';
 import { OnlineSignal } from './signal-online.js';
 import { pack, unpack } from './pack.js';
 
-/** Events: 'change' (roster or a link state changed), 'blocked' (browser blocked autoplay) */
+/** Events: 'change' (roster or a link state changed), 'members' (someone joined/left/reconnected),
+ *  'blocked' (browser blocked autoplay), 'track' (detail: { track, kind: 'voice' | 'music' }),
+ *  'data' (detail: { from, msg }: an app message from a member, e.g. the shared music queue) */
 export class GroupCall extends EventTarget {
   constructor(code, stream, name) {
     super();
@@ -25,9 +27,14 @@ export class GroupCall extends EventTarget {
     this.id = this.signal.id;
     this.peers = new Map(); // id → { id, name, link, audio, session, offeredAt, lostAt }
     this.lastHello = 0;
+    // Re-announce while someone is missing, backing off 8 s → 60 s: the free relay has a daily message
+    // quota per internet connection, and newcomers announce themselves anyway when they join.
+    this.helloGap = 8000;
     this.timer = null;
     this.closed = false;
     this.audioBox = document.getElementById('group-audio');
+    this.musicTrack = null;  // our music (when one of our songs is playing), sent to every member
+    this.musicMuted = false; // listener choice: don't play others' music
   }
 
   async start() {
@@ -66,12 +73,12 @@ export class GroupCall extends EventTarget {
     let p = this.peers.get(id);
     const isNew = !p;
     if (!p) {
-      p = { id, name, link: null, audio: null, session: null, offeredAt: 0, lostAt: Date.now() };
+      p = { id, name, link: null, audio: null, musicAudio: null, session: null, offeredAt: 0, lostAt: Date.now() };
       this.peers.set(id, p);
     } else if (name) {
       p.name = name;
     }
-    if (isNew) this.emit('change');
+    if (isNew) { this.emit('change'); this.emit('members'); }
     return { p, isNew };
   }
 
@@ -127,17 +134,24 @@ export class GroupCall extends EventTarget {
   newLink(p) {
     p.link?.close();
     const link = new VoiceLink(this.stream, { offline: false });
+    link.setMusicTrack(this.musicTrack);
     p.link = link;
+    link.addEventListener('data', (e) => { if (p.link === link) this.emit('data', { from: p.id, msg: e.detail }); });
+    link.addEventListener('dataopen', () => { if (p.link === link) this.emit('members'); });
     link.addEventListener('track', (e) => {
       if (p.link !== link) return;
-      if (!p.audio) {
-        p.audio = document.createElement('audio');
-        p.audio.autoplay = true;
-        p.audio.setAttribute('playsinline', '');
-        this.audioBox.appendChild(p.audio);
+      const { track, kind } = e.detail;
+      const key = kind === 'music' ? 'musicAudio' : 'audio';
+      if (!p[key]) {
+        p[key] = document.createElement('audio');
+        p[key].autoplay = true;
+        p[key].setAttribute('playsinline', '');
+        this.audioBox.appendChild(p[key]);
       }
-      p.audio.srcObject = new MediaStream([e.detail]);
-      p.audio.play().catch(() => this.emit('blocked'));
+      p[key].srcObject = new MediaStream([track]);
+      if (kind === 'music') p[key].muted = this.musicMuted;
+      this.emit('track', e.detail);
+      p[key].play().catch(() => this.emit('blocked'));
     });
     link.addEventListener('state', (e) => {
       if (p.link !== link) return;
@@ -152,9 +166,10 @@ export class GroupCall extends EventTarget {
     const p = this.peers.get(id);
     if (!p) return;
     p.link?.close();
-    if (p.audio) { p.audio.srcObject = null; p.audio.remove(); }
+    for (const a of [p.audio, p.musicAudio]) if (a) { a.srcObject = null; a.remove(); }
     this.peers.delete(id);
     this.emit('change');
+    this.emit('members');
   }
 
   // Runs every 3 s: repair dropped links, forget members gone for a while, keep knocking.
@@ -173,12 +188,32 @@ export class GroupCall extends EventTarget {
       const stale = now - p.offeredAt > 15000;
       if ((broken || stale) && now - p.offeredAt > 6000) this.offer(p).catch(() => {});
     }
-    if (missing && now - this.lastHello > 8000) this.hello();
+    if (!missing) this.helloGap = 8000;
+    else if (now - this.lastHello > this.helloGap) {
+      this.hello();
+      this.helloGap = Math.min(60000, this.helloGap * 1.5);
+    }
   }
 
   resumeAudio() {
-    return Promise.all([...this.peers.values()].filter((p) => p.audio).map((p) => p.audio.play()));
+    return Promise.all([...this.peers.values()].flatMap((p) => [p.audio, p.musicAudio]).filter(Boolean).map((a) => a.play()));
   }
+
+  // Become the DJ (track) or stop (null): our music goes to every member, including later joiners.
+  setMusicTrack(track) {
+    this.musicTrack = track;
+    for (const p of this.peers.values()) p.link?.setMusicTrack(track);
+  }
+
+  setMusicMuted(muted) {
+    this.musicMuted = muted;
+    for (const p of this.peers.values()) if (p.musicAudio) p.musicAudio.muted = muted;
+  }
+
+  memberIds() { return [...this.peers.keys()]; }
+  reachableIds() { return [...this.peers.values()].filter((p) => p.link?.dataOpen).map((p) => p.id); }
+  sendTo(id, msg) { return this.peers.get(id)?.link?.sendData(msg) || false; }
+  nameOf(id) { return this.roster().find((p) => p.id === id)?.name || 'Someone'; }
 
   leave() {
     if (this.closed) return;

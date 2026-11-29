@@ -7,6 +7,7 @@ import { pack, unpack } from './pack.js';
 import { GroupCall } from './group.js';
 import { compactSdp, expandSdp, isCompact } from './compact.js';
 import { VoiceGate, GATE_MODES, GATE_LABEL } from './voicegate.js';
+import { MusicQueue } from './musicqueue.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -21,6 +22,9 @@ const S = {
   gate: null,        // VoiceGate
   gateMode: 'normal',
   speaking: null,    // true/false from the gate, null when the filter is off
+  remoteTalking: false, // the other side is talking (from the gate), used to dip shared music
+  queue: null,       // MusicQueue: the shared music queue for this call
+  musicMuted: false, // don't play the music on this phone
   link: null,        // VoiceLink
   signal: null,      // OnlineSignal (online mode only)
   session: null,     // id of the current offer/answer round (online mode)
@@ -87,7 +91,8 @@ async function ensureMic() {
   if (!S.stream) {
     S.raw = await getMic({ fake: FAKE_MIC });
     S.gate = await VoiceGate.create(S.raw, S.gateMode).catch((e) => { console.warn('Noise filter unavailable', e); return null; });
-    S.gate?.addEventListener('speaking', (e) => { S.speaking = e.detail; renderGate(); renderGroup(); });
+    S.gate?.addEventListener('speaking', (e) => { S.speaking = e.detail; renderGate(); renderGroup(); duckMusic(); });
+    S.gate?.addEventListener('remote', (e) => { S.remoteTalking = e.detail; duckMusic(); });
     S.stream = S.gate?.stream || S.raw;
     renderGate();
   }
@@ -120,6 +125,7 @@ function cycleGate() {
 const remoteAudio = $('#remote-audio');
 function playRemote(track) {
   remoteAudio.srcObject = new MediaStream([track]);
+  S.gate?.addRemote(track); // lets the noise filter avoid sending the partner's voice back
   remoteAudio.play().then(() => { $('#btn-unblock').hidden = true; })
     .catch(() => { $('#btn-unblock').hidden = false; });
 }
@@ -159,7 +165,15 @@ document.addEventListener('visibilitychange', () => {
 function newLink(offline) {
   S.link?.close();
   const link = new VoiceLink(S.stream, { offline });
-  link.addEventListener('track', (e) => { if (S.link === link) playRemote(e.detail); });
+  if (!S.queue) newPairQueue();
+  link.setMusicTrack(S.queue.playingHere ? S.queue.player.track : null);
+  link.addEventListener('data', (e) => { if (S.link === link) S.queue?.onMessage(otherRole(), e.detail); });
+  link.addEventListener('dataopen', () => { if (S.link === link) S.queue?.membersChanged(); });
+  link.addEventListener('track', (e) => {
+    if (S.link !== link) return;
+    if (e.detail.kind === 'music') playMusicIn(e.detail.track);
+    else playRemote(e.detail.track);
+  });
   link.addEventListener('state', (e) => { if (S.link === link) onLinkState(e.detail); });
   S.link = link;
   return link;
@@ -297,12 +311,17 @@ async function joinOnline() {
   await startOnlineSignal(code, onPillionMessage);
   setStatus('Looking for the rider…');
   await S.signal.send({ type: 'join' });
-  // Keep knocking until the rider answers (e.g. the rider opened the page after us).
-  clearInterval(S.joinRetry);
-  S.joinRetry = setInterval(() => {
-    if (!S.signal || S.everConnected) return clearInterval(S.joinRetry);
+  // Keep knocking until the rider answers, backing off 5 s → 60 s to spare the relay's daily quota.
+  // (The rider also says hello when it starts, which makes us knock straight away.)
+  clearTimeout(S.joinRetry);
+  let gap = 5000;
+  const knock = () => {
+    if (!S.signal || S.everConnected) return;
     if (!S.session) S.signal.send({ type: 'join' }).catch(() => {}); // no offer received yet
-  }, 5000);
+    gap = Math.min(60000, gap * 1.5);
+    S.joinRetry = setTimeout(knock, gap);
+  };
+  S.joinRetry = setTimeout(knock, gap);
 }
 
 async function onPillionMessage(m) {
@@ -343,6 +362,16 @@ async function startGroup(code) {
   const group = new GroupCall(code, S.stream, groupName());
   S.group = group;
   group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
+  group.addEventListener('track', (e) => { if (e.detail.kind === 'voice') S.gate?.addRemote(e.detail.track); });
+  group.setMusicMuted(S.musicMuted);
+  newQueue(group.id, groupName() || 'Rider ' + group.id.slice(0, 3).toUpperCase(), {
+    members: () => group.memberIds(),
+    reachable: () => group.reachableIds(),
+    send: (id, msg) => group.sendTo(id, msg),
+    setMusicTrack: (track) => group.setMusicTrack(track),
+  });
+  group.addEventListener('data', (e) => S.queue?.onMessage(e.detail.from, e.detail.msg));
+  group.addEventListener('members', () => S.queue?.membersChanged());
   group.addEventListener('blocked', () => { $('#btn-g-unblock').hidden = false; });
   await group.start();
   renderGroup();
@@ -382,7 +411,9 @@ function renderGroup() {
   };
   const me = S.muted ? 'Mic muted' : S.speaking ? 'Speaking' : S.speaking === false ? 'Quiet' : 'Mic on';
   addRow((g.name || 'You') + ' (you)', me, S.muted ? 'bad' : 'ok');
-  for (const p of people) addRow(p.name, STATE_LABEL[p.state] || p.state, p.state === 'connected' ? 'ok' : 'warn');
+  const dj = S.queue?.state.now?.owner;
+  for (const p of people) addRow(p.name, (STATE_LABEL[p.state] || p.state) + (p.id === dj ? ' · ♫ playing' : ''), p.state === 'connected' ? 'ok' : 'warn');
+  renderMusic();
 
   let text, level;
   if (!total) { text = 'Waiting for others to join…'; level = 'warn'; }
@@ -401,6 +432,141 @@ function renderGroup() {
     msg.hidden = true;
   }
 }
+
+/* ---------------- shared music queue ---------------- */
+// Like a Spotify Jam with songs on the phones: everyone can add songs from their own phone; the
+// queue plays in order, and each song streams from its owner's phone (see musicqueue.js).
+
+const musicAudio = $('#music-audio');
+function playMusicIn(track) {
+  musicAudio.srcObject = new MediaStream([track]);
+  musicAudio.muted = S.musicMuted;
+  musicAudio.play().catch(() => { $('#btn-unblock').hidden = false; });
+}
+
+function duckMusic() { S.queue?.player?.duck(S.speaking === true || S.remoteTalking); }
+
+const otherRole = () => (S.role === 'rider' ? 'pillion' : 'rider');
+
+function newQueue(myId, myName, transport) {
+  S.queue?.close();
+  const q = new MusicQueue(myId, myName, transport);
+  q.addEventListener('change', () => { if (S.queue === q) { renderMusic(); renderGroup(); duckMusic(); } });
+  q.addEventListener('blocked', () => { $('#btn-unblock').hidden = false; $('#btn-g-unblock').hidden = false; });
+  S.queue = q;
+  renderMusic();
+  return q;
+}
+
+function newPairQueue() {
+  return newQueue(S.role, S.role === 'rider' ? 'Rider' : 'Pillion', {
+    members: () => (S.link ? [otherRole()] : []),
+    reachable: () => (S.link?.dataOpen ? [otherRole()] : []),
+    send: (id, msg) => S.link?.sendData(msg),
+    setMusicTrack: (track) => S.link?.setMusicTrack(track),
+  });
+}
+
+const all = (sel, fn) => document.querySelectorAll(sel).forEach(fn);
+
+function renderMusic() {
+  const q = S.queue;
+  const st = q?.state;
+  const now = st?.now;
+  const next = st?.queue || [];
+  const mine = !!(now && now.owner === q.me);
+
+  let sub = 'Add songs from your phone. Everyone can add to the queue.';
+  if (now) {
+    sub = (mine ? 'Playing from your phone' : 'Added by ' + now.by)
+      + (st.paused ? ' · paused' : '') + (S.musicMuted && !mine ? ' · off on this phone' : '');
+  }
+  all('[data-music]', (el) => el.classList.toggle('on', !!now && !st.paused));
+  all('[data-music-title]', (el) => { el.textContent = now ? now.title : 'Music'; });
+  all('[data-music-sub]', (el) => { el.textContent = sub; });
+  all('[data-music-now]', (el) => { el.hidden = !now; });
+  all('[data-music-toggle]', (el) => { el.textContent = st?.paused ? '▶ Resume' : '⏸ Pause'; });
+  all('[data-music-mute]', (el) => {
+    el.hidden = !now || mine;
+    el.classList.toggle('muted', S.musicMuted);
+    el.textContent = S.musicMuted ? 'Unmute music' : 'Mute music';
+  });
+  all('[data-music-next-head]', (el) => { el.hidden = !next.length; el.textContent = `Up next (${next.length})`; });
+  all('[data-music-queue]', (ol) => {
+    ol.replaceChildren(...next.map((e, i) => {
+      const li = document.createElement('li');
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+      const t = document.createElement('span'); t.className = 't';
+      const b = document.createElement('b'); b.textContent = e.title;
+      const by = document.createElement('small'); by.textContent = e.owner === q.me ? 'Added by you' : 'Added by ' + e.by;
+      t.append(b, by);
+      const x = document.createElement('button'); x.textContent = '×'; x.dataset.remove = e.id;
+      x.setAttribute('aria-label', 'Remove ' + e.title);
+      li.append(n, t, x);
+      return li;
+    }));
+  });
+  all('[data-music-settings]', (el) => { el.hidden = !now && !next.length; });
+  all('[data-music-talk]', (el) => { el.textContent = 'While someone talks: ' + (st?.talk === 'dip' ? 'music lower' : 'music off'); });
+  all('[data-music-vol]', (el) => { if (st && document.activeElement !== el) el.value = Math.round(st.volume * 100); });
+
+  // Ride mode: one big button that pauses/resumes the music for everyone.
+  const rideBtn = $('#ride-music');
+  rideBtn.hidden = !now;
+  rideBtn.textContent = now && !st.paused ? '♫ Music on' : '♫ Music off';
+  rideBtn.classList.toggle('on', !!now && !st.paused);
+
+  updateMediaSession(now, st);
+}
+
+// Headset / lock-screen media buttons: play/pause (for everyone) and next (skip).
+function updateMediaSession(now, st) {
+  if (!('mediaSession' in navigator)) return;
+  const ms = navigator.mediaSession;
+  const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported action */ } };
+  if (now) {
+    if (window.MediaMetadata) ms.metadata = new MediaMetadata({ title: now.title, artist: 'Added by ' + now.by + ' · BikeCom' });
+    ms.playbackState = st.paused ? 'paused' : 'playing';
+    set('play', () => S.queue?.setPaused(false));
+    set('pause', () => S.queue?.setPaused(true));
+    set('nexttrack', () => S.queue?.skip());
+  } else {
+    ms.metadata = null;
+    ms.playbackState = 'none';
+    for (const a of ['play', 'pause', 'nexttrack']) set(a, null);
+  }
+}
+
+function setMusicMuted(muted) {
+  S.musicMuted = muted;
+  musicAudio.muted = muted;
+  S.group?.setMusicMuted(muted);
+  renderMusic();
+}
+
+function pickSongs() {
+  if (!S.queue) return;
+  S.queue.ensurePlayer(); // inside the tap, so this phone may play its songs later
+  $('#music-files').value = '';
+  $('#music-files').click();
+}
+
+$('#music-files').addEventListener('change', (e) => guard(() => {
+  if (e.target.files.length) S.queue?.addFiles(e.target.files);
+})());
+all('[data-music-add]', (b) => { b.onclick = pickSongs; });
+all('[data-music-toggle]', (b) => { b.onclick = () => S.queue?.togglePause(); });
+all('[data-music-skip]', (b) => { b.onclick = () => S.queue?.skip(); });
+all('[data-music-mute]', (b) => { b.onclick = () => setMusicMuted(!S.musicMuted); });
+all('[data-music-queue]', (ol) => {
+  ol.addEventListener('click', (e) => { const id = e.target.closest('[data-remove]')?.dataset.remove; if (id) S.queue?.remove(id); });
+});
+all('[data-music-talk]', (b) => { b.onclick = () => S.queue?.set('talk', S.queue.state.talk === 'dip' ? 'mute' : 'dip'); });
+all('[data-music-vol]', (r) => {
+  r.addEventListener('input', () => all('[data-music-vol]', (o) => { if (o !== r) o.value = r.value; }));
+  r.addEventListener('change', () => S.queue?.set('volume', Number(r.value) / 100)); // sent when released
+});
+$('#ride-music').addEventListener('click', (e) => { e.stopPropagation(); S.queue?.togglePause(); });
 
 /* ---------------- OFFLINE (QR) pairing ---------------- */
 
@@ -522,8 +688,11 @@ async function joinQr() {
 
 function endCall(reason) {
   if (S.signal && reason == null) S.signal.send({ type: 'bye' }).catch(() => {});
-  clearInterval(S.joinRetry);
+  clearTimeout(S.joinRetry);
   stopScan();
+  S.queue?.close(); S.queue = null;
+  musicAudio.srcObject = null;
+  S.remoteTalking = false;
   S.group?.leave(); S.group = null;
   $('#btn-g-unblock').hidden = true;
   $('#group-msg').hidden = true;
@@ -584,8 +753,8 @@ document.querySelectorAll('[data-mute]').forEach((b) => { b.onclick = () => setM
 document.querySelectorAll('[data-ride]').forEach((b) => { b.onclick = () => { $('#ride').hidden = false; }; });
 $('#ride').onclick = () => { $('#ride').hidden = true; };
 document.querySelectorAll('[data-hangup]').forEach((b) => { b.onclick = () => endCall(null); });
-$('#btn-g-unblock').onclick = () => S.group?.resumeAudio().then(() => { $('#btn-g-unblock').hidden = true; }).catch(fail);
-$('#btn-unblock').onclick = () => remoteAudio.play().then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
+$('#btn-g-unblock').onclick = () => Promise.all([S.group?.resumeAudio(), S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-g-unblock').hidden = true; }).catch(fail);
+$('#btn-unblock').onclick = () => Promise.all([remoteAudio.play(), musicAudio.srcObject ? musicAudio.play() : null, S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
 $('#btn-repair').onclick = guard(() => {
   S.everConnected = false;
   S.signal?.close(); S.signal = null;
@@ -609,6 +778,7 @@ if (hash.get('group')) {
 try { $('#group-name').value = localStorage.getItem('bikecom-name') || ''; } catch { /* storage blocked */ }
 try { const g = localStorage.getItem('bikecom-gate'); if (GATE_MODES.includes(g)) S.gateMode = g; } catch { /* storage blocked */ }
 renderGate();
+renderMusic();
 if (!window.isSecureContext) $('#mode-hint').textContent = '⚠️ Open this page over https (or localhost). Browsers block the mic on plain http.';
 if (FAKE_MIC) { $('#net').textContent += ' · test tone'; window.bikecom = S; } // debug handle in test mode
 
