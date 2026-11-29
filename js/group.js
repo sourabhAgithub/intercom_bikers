@@ -35,7 +35,6 @@ export class GroupCall extends EventTarget {
     this.closed = false;
     this.audioBox = document.getElementById('group-audio');
     this.musicTrack = null;  // our music (when one of our songs is playing), sent to every member
-    this.musicMuted = false; // listener choice: don't play others' music
   }
 
   async start() {
@@ -58,6 +57,7 @@ export class GroupCall extends EventTarget {
       id: p.id,
       name: p.name || 'Rider ' + p.id.slice(0, 3).toUpperCase(),
       state: p.link?.state || 'new',
+      stuck: p.link?.state !== 'connected' && !!p.lostAt && Date.now() - p.lostAt > 25000, // can't get through
     }));
   }
 
@@ -154,7 +154,6 @@ export class GroupCall extends EventTarget {
         this.audioBox.appendChild(p[key]);
       }
       p[key].srcObject = new MediaStream([track]);
-      if (kind === 'music') p[key].muted = this.musicMuted;
       this.emit('track', e.detail);
       p[key].play().catch(() => this.emit('blocked'));
     });
@@ -210,10 +209,6 @@ export class GroupCall extends EventTarget {
     for (const p of this.peers.values()) p.link?.setMusicTrack(track);
   }
 
-  setMusicMuted(muted) {
-    this.musicMuted = muted;
-    for (const p of this.peers.values()) if (p.musicAudio) p.musicAudio.muted = muted;
-  }
 
   memberIds() { return [...this.peers.keys()]; }
   reachableIds() { return [...this.peers.values()].filter((p) => p.link?.dataOpen).map((p) => p.id); }

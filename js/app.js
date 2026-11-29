@@ -8,6 +8,7 @@ import { GroupCall } from './group.js';
 import { compactSdp, expandSdp, isCompact } from './compact.js';
 import { VoiceGate, GATE_MODES, GATE_LABEL } from './voicegate.js';
 import { MusicQueue } from './musicqueue.js';
+import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } from './turn.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -22,11 +23,12 @@ const S = {
   gate: null,        // VoiceGate
   gateMode: 'normal',
   speaking: null,    // true/false from the gate, null when the filter is off
-  remoteTalking: false, // the other side is talking (from the gate), used to dip shared music
   queue: null,       // MusicQueue: the shared music queue for this call
   relayError: null,  // group: the relay refused a message (e.g. daily limit), shown on the call screen
+  failCount: 0,      // rider ⇄ pillion: link attempts that failed since the last success
+  btTest: null,      // "Test Bluetooth button" running (timer id)
+  btSeen: null,      // buttons received during that test
   inviteClosed: false, // group: invite box folded away after the first rider joined
-  musicMuted: false, // don't play the music on this phone
   link: null,        // VoiceLink
   signal: null,      // OnlineSignal (online mode only)
   session: null,     // id of the current offer/answer round (online mode)
@@ -93,12 +95,12 @@ async function ensureMic() {
   if (!S.stream) {
     S.raw = await getMic({ fake: FAKE_MIC });
     S.gate = await VoiceGate.create(S.raw, S.gateMode).catch((e) => { console.warn('Noise filter unavailable', e); return null; });
-    S.gate?.addEventListener('speaking', (e) => { S.speaking = e.detail; renderGate(); renderGroup(); duckMusic(); });
-    S.gate?.addEventListener('remote', (e) => { S.remoteTalking = e.detail; duckMusic(); });
+    S.gate?.addEventListener('speaking', (e) => { S.speaking = e.detail; renderGate(); renderGroup(); });
     S.stream = S.gate?.stream || S.raw;
     renderGate();
   }
   setMuted(S.muted);
+  startMediaButtons(); // keep headset / Bluetooth remote buttons working during the call
 }
 
 /* ---------------- noise filter (voice gate) ---------------- */
@@ -185,6 +187,7 @@ function onLinkState(state) {
   if (state === 'connected') {
     S.everConnected = true;
     S.disconnectedAt = 0;
+    S.failCount = 0;
     S.scanner?.stop();
     show('call');
     hideCallMsg();
@@ -200,7 +203,21 @@ function onLinkState(state) {
   } else if (state === 'failed') {
     renderCall('Link dropped', 'bad');
     recover();
+    S.failCount++;
+    if (S.mode === 'online' && !hasRelay() && S.failCount >= 2) {
+      if (current === 'call') showCallMsg(NO_DIRECT_PATH); else setStatus('⚠️ ' + NO_DIRECT_PATH);
+    }
   }
+}
+
+const NO_DIRECT_PATH = "These phones can't reach each other directly on their current networks (common when one is "
+  + 'on home Wi-Fi and the other on mobile data). Fix: put both on mobile data, or set up a Connection relay '
+  + "on the home screen. Rider ⇄ pillion can also use the rider's hotspot with Offline QR.";
+
+// Load the relay (TURN) before an online call; a broken setting just means "direct links only".
+async function readyRelay() {
+  const err = await prepareRelay();
+  if (err) setStatus('⚠️ ' + err);
 }
 
 function renderCall(text, level) {
@@ -257,12 +274,18 @@ function recover() {
 
 // Runs every few seconds and when the page becomes visible again.
 function checkHealth() {
+  // Some blocked networks never report "failed"; they just stay "connecting". Warn after 25 s.
+  if (S.link && S.mode === 'online' && !hasRelay() && S.link.state !== 'connected'
+      && S.link.createdAt && Date.now() - S.link.createdAt > 25000 && !S.link.warned) {
+    S.link.warned = true;
+    if (current === 'call') showCallMsg(NO_DIRECT_PATH); else setStatus('⚠️ ' + NO_DIRECT_PATH);
+  }
   if (!S.link || !S.everConnected) return;
   const st = S.link.state;
   if (st === 'failed' || st === 'closed') recover();
   else if (st === 'disconnected' && Date.now() - S.disconnectedAt > CONFIG.reconnectAfterMs) recover();
 }
-setInterval(() => { checkHealth(); updatePath(); }, 2500);
+setInterval(() => { checkHealth(); updatePath(); if (S.group) renderGroup(); }, 2500);
 
 /* ---------------- ONLINE pairing ---------------- */
 
@@ -278,6 +301,7 @@ async function hostOnline() {
   S.role = 'rider'; S.mode = 'online';
   await ensureMic();
   requestWake();
+  await readyRelay();
   const code = newRoomCode();
   $('#room-code').textContent = code;
   show('host-online');
@@ -310,6 +334,7 @@ async function joinOnline() {
   S.role = 'pillion'; S.mode = 'online';
   await ensureMic();
   requestWake();
+  await readyRelay();
   await startOnlineSignal(code, onPillionMessage);
   setStatus('Looking for the rider…');
   await S.signal.send({ type: 'join' });
@@ -363,6 +388,7 @@ async function startGroup(code) {
   S.relayError = null;
   await ensureMic();
   requestWake();
+  S.relayWarning = await prepareRelay();
   $('#group-code').textContent = code;
   drawQr($('#invite-qr'), inviteLink(code));
   $('#invite').open = true;
@@ -376,7 +402,6 @@ async function startGroup(code) {
   S.group = group;
   group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
   group.addEventListener('track', (e) => { if (e.detail.kind === 'voice') S.gate?.addRemote(e.detail.track); });
-  group.setMusicMuted(S.musicMuted);
   newQueue(group.id, name || 'Rider ' + group.id.slice(0, 3).toUpperCase(), {
     members: () => group.memberIds(),
     reachable: () => group.reachableIds(),
@@ -492,8 +517,15 @@ function renderGroup() {
   if (ok > 0 && !S.inviteClosed) { $('#invite').open = false; S.inviteClosed = true; }
 
   const msg = $('#group-msg');
+  const blocked = people.some((p) => p.state === 'failed' || p.stuck) && !hasRelay();
   if (S.relayError) {
     msg.textContent = '⚠️ ' + S.relayError.message;
+    msg.hidden = false;
+  } else if (blocked) {
+    msg.textContent = '⚠️ ' + NO_DIRECT_PATH.replace('These phones', 'Some phones');
+    msg.hidden = false;
+  } else if (S.relayWarning) {
+    msg.textContent = '⚠️ ' + S.relayWarning;
     msg.hidden = false;
   } else if (total + 1 > CONFIG.groupSoftMax) {
     msg.textContent = `${total + 1} people in the group. Each phone sends its voice to everyone, so with this many the sound may break up on weak mobile data.`;
@@ -513,18 +545,15 @@ function renderGroup() {
 const musicAudio = $('#music-audio');
 function playMusicIn(track) {
   musicAudio.srcObject = new MediaStream([track]);
-  musicAudio.muted = S.musicMuted;
   musicAudio.play().catch(() => { $('#btn-unblock').hidden = false; });
 }
-
-function duckMusic() { S.queue?.player?.duck(S.speaking === true || S.remoteTalking); }
 
 const otherRole = () => (S.role === 'rider' ? 'pillion' : 'rider');
 
 function newQueue(myId, myName, transport) {
   S.queue?.close();
   const q = new MusicQueue(myId, myName, transport);
-  q.addEventListener('change', () => { if (S.queue === q) { renderMusic(); renderGroup(); duckMusic(); } });
+  q.addEventListener('change', () => { if (S.queue === q) { renderMusic(); renderGroup(); } });
   q.addEventListener('blocked', () => { $('#btn-unblock').hidden = false; $('#btn-g-unblock').hidden = false; });
   S.queue = q;
   renderMusic();
@@ -547,74 +576,149 @@ function renderMusic() {
   const st = q?.state;
   const now = st?.now;
   const next = st?.queue || [];
-  const mine = !!(now && now.owner === q.me);
+  const played = (st?.history || []).slice(-3); // last few, dimmed, so "previous" makes sense
+  const byText = (e) => (e.owner === q.me ? 'Added by you' : 'Added by ' + e.by);
 
-  let sub = 'Add songs from your phone. Everyone can add to the queue.';
-  if (now) {
-    sub = (mine ? 'Playing from your phone' : 'Added by ' + now.by)
-      + (st.paused ? ' · paused' : '') + (S.musicMuted && !mine ? ' · off on this phone' : '');
-  }
+  let sub = 'Add songs from your phone. Everyone can add to the list.';
+  if (now) sub = (now.owner === q.me ? 'Playing from your phone' : byText(now)) + (st.paused ? ' · paused for everyone' : '');
   all('[data-music]', (el) => el.classList.toggle('on', !!now && !st.paused));
   all('[data-music-title]', (el) => { el.textContent = now ? now.title : 'Music'; });
   all('[data-music-sub]', (el) => { el.textContent = sub; });
   all('[data-music-now]', (el) => { el.hidden = !now; });
-  all('[data-music-toggle]', (el) => { el.textContent = st?.paused ? '▶ Resume' : '⏸ Pause'; });
-  all('[data-music-mute]', (el) => {
-    el.hidden = !now || mine;
-    el.classList.toggle('muted', S.musicMuted);
-    el.textContent = S.musicMuted ? 'Unmute music' : 'Mute music';
+  all('[data-music-toggle]', (el) => {
+    const short = el.classList.contains('play');
+    el.textContent = st?.paused ? (short ? '▶' : '▶ Resume') : (short ? '⏸' : '⏸ Pause');
+    el.setAttribute('aria-label', st?.paused ? 'Resume music for everyone' : 'Pause music for everyone');
   });
-  all('[data-music-next-head]', (el) => { el.hidden = !next.length; el.textContent = `Up next (${next.length})`; });
-  all('[data-music-queue]', (ol) => {
-    ol.replaceChildren(...next.map((e, i) => {
-      const li = document.createElement('li');
-      const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
-      const t = document.createElement('span'); t.className = 't';
-      const b = document.createElement('b'); b.textContent = e.title;
-      const by = document.createElement('small'); by.textContent = e.owner === q.me ? 'Added by you' : 'Added by ' + e.by;
-      t.append(b, by);
+  all('[data-music-prev]', (el) => { el.disabled = !st?.history.length; });
+  all('[data-music-next]', (el) => { el.disabled = !now; });
+
+  // One list, top to bottom: recently played (dimmed) → now playing → up next (new songs go last).
+  const row = (e, cls, mark, removable) => {
+    const li = document.createElement('li');
+    li.className = cls;
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = mark;
+    const t = document.createElement('span'); t.className = 't';
+    const b = document.createElement('b'); b.textContent = e.title;
+    const by = document.createElement('small'); by.textContent = byText(e);
+    t.append(b, by);
+    li.append(n, t);
+    if (removable) {
       const x = document.createElement('button'); x.textContent = '×'; x.dataset.remove = e.id;
       x.setAttribute('aria-label', 'Remove ' + e.title);
-      li.append(n, t, x);
-      return li;
-    }));
-  });
+      li.append(x);
+    }
+    return li;
+  };
+  const items = q ? [
+    ...played.map((e) => row(e, 'played', '✓', false)),
+    ...(now ? [row(now, 'now', '♫', false)] : []),
+    ...next.map((e, i) => row(e, 'next', String(i + 1), true)),
+  ] : [];
+  all('[data-music-queue]', (ol, i) => { ol.replaceChildren(...(i ? items.map((li) => li.cloneNode(true)) : items)); });
   all('[data-music-settings]', (el) => { el.hidden = !now && !next.length; });
-  all('[data-music-talk]', (el) => { el.textContent = 'While someone talks: ' + (st?.talk === 'dip' ? 'music lower' : 'music off'); });
   all('[data-music-vol]', (el) => { if (st && document.activeElement !== el) el.value = Math.round(st.volume * 100); });
 
-  // Ride mode: one big button that pauses/resumes the music for everyone.
-  const rideBtn = $('#ride-music');
-  rideBtn.hidden = !now;
-  rideBtn.textContent = now && !st.paused ? '♫ Music on' : '♫ Music off';
-  rideBtn.classList.toggle('on', !!now && !st.paused);
+  // Ride mode: big previous / pause-resume / next buttons (for everyone).
+  $('#ride-music').hidden = !now;
+  $('#ride-song').textContent = now ? now.title + (st.paused ? ' · paused' : '') : '';
 
-  updateMediaSession(now, st);
+  updateMediaSession();
 }
 
-// Headset / lock-screen media buttons: play/pause (for everyone) and next (skip).
-function updateMediaSession(now, st) {
+/* ---------------- hands-free: Bluetooth buttons ---------------- */
+// Headset buttons, Bluetooth handlebar remotes and the lock screen send "media button" actions to
+// whichever app the phone treats as the music player. Phones only pick a page that is itself playing
+// a media file, so during a call every phone loops a tiny silent sound. That way any rider's remote
+// controls the music for everyone, even on phones that are only listening. Remotes that act as a
+// keyboard send media keys, which are handled too.
+
+let keepAlive = null;
+function silentWavUrl() {
+  const rate = 8000, n = rate; // 1 s of 8 kHz 16-bit mono silence
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }));
+}
+function startMediaButtons() {
+  if (!keepAlive) {
+    keepAlive = new Audio(silentWavUrl());
+    keepAlive.loop = true;
+    keepAlive.setAttribute('playsinline', '');
+  }
+  keepAlive.play().catch(() => { /* retried on the next tap */ });
+  updateMediaSession();
+}
+function stopMediaButtons() {
+  keepAlive?.pause();
+  updateMediaSession();
+}
+
+const ACTION_LABEL = { play: 'Play', pause: 'Pause', playpause: 'Play/Pause', nexttrack: 'Next', previoustrack: 'Previous' };
+function mediaAction(action) {
+  if (S.btTest) return btTestGot(action);
+  const q = S.queue;
+  if (!q) return;
+  if (action === 'play') q.play();
+  else if (action === 'pause') { if (q.state.now) q.setPaused(true); }
+  else if (action === 'playpause') q.togglePause();
+  else if (action === 'nexttrack') q.skip();
+  else if (action === 'previoustrack') q.prev();
+}
+
+function updateMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
   const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported action */ } };
-  if (now) {
-    if (window.MediaMetadata) ms.metadata = new MediaMetadata({ title: now.title, artist: 'Added by ' + now.by + ' · BikeCom' });
-    ms.playbackState = st.paused ? 'paused' : 'playing';
-    set('play', () => S.queue?.setPaused(false));
-    set('pause', () => S.queue?.setPaused(true));
-    set('nexttrack', () => S.queue?.skip());
+  const inCall = !!S.queue && !!keepAlive && !keepAlive.paused;
+  const st = S.queue?.state;
+  const now = st?.now;
+  if (inCall) {
+    if (window.MediaMetadata) {
+      ms.metadata = new MediaMetadata(now
+        ? { title: now.title, artist: 'Added by ' + now.by + ' · BikeCom' }
+        : { title: 'BikeCom music', artist: 'Add songs to the list' });
+    }
+    ms.playbackState = now && !st.paused ? 'playing' : 'paused';
+    for (const a of ['play', 'pause', 'nexttrack', 'previoustrack']) set(a, () => mediaAction(a));
   } else {
     ms.metadata = null;
     ms.playbackState = 'none';
-    for (const a of ['play', 'pause', 'nexttrack']) set(a, null);
+    for (const a of ['play', 'pause', 'nexttrack', 'previoustrack']) set(a, null);
   }
 }
 
-function setMusicMuted(muted) {
-  S.musicMuted = muted;
-  musicAudio.muted = muted;
-  S.group?.setMusicMuted(muted);
-  renderMusic();
+// Remotes that pair as a keyboard send media keys instead.
+const MEDIA_KEYS = { MediaPlayPause: 'playpause', MediaPlay: 'play', MediaPause: 'pause', MediaTrackNext: 'nexttrack', MediaTrackPrevious: 'previoustrack' };
+document.addEventListener('keydown', (e) => {
+  const action = MEDIA_KEYS[e.key];
+  if (!action || !S.queue) return;
+  e.preventDefault();
+  mediaAction(action);
+});
+
+// "Test Bluetooth button": for 20 s, report button presses instead of acting on them.
+function btStatus(text) { all('[data-bt-status]', (el) => { el.textContent = text; }); }
+function btTestStart() {
+  clearTimeout(S.btTest);
+  startMediaButtons();
+  btStatus('Press play/pause, next or previous on your remote or headset now…');
+  S.btSeen = new Set();
+  S.btTest = setTimeout(() => {
+    S.btTest = null;
+    btStatus(S.btSeen.size
+      ? `Works ✓ BikeCom received: ${[...S.btSeen].join(', ')}.`
+      : 'Nothing received. Check the remote is connected to this phone and has music buttons (play/next). '
+        + "Camera-shutter remotes only send volume keys, which browsers can't use.");
+  }, 20000);
+}
+function btTestGot(action) {
+  S.btSeen.add(ACTION_LABEL[action] || action);
+  btStatus(`Got “${ACTION_LABEL[action] || action}” ✓ Your button works with BikeCom. (Testing for a few more seconds…)`);
 }
 
 function pickSongs() {
@@ -628,18 +732,18 @@ $('#music-files').addEventListener('change', (e) => guard(() => {
   if (e.target.files.length) S.queue?.addFiles(e.target.files);
 })());
 all('[data-music-add]', (b) => { b.onclick = pickSongs; });
-all('[data-music-toggle]', (b) => { b.onclick = () => S.queue?.togglePause(); });
-all('[data-music-skip]', (b) => { b.onclick = () => S.queue?.skip(); });
-all('[data-music-mute]', (b) => { b.onclick = () => setMusicMuted(!S.musicMuted); });
+all('[data-bt-test]', (b) => { b.onclick = btTestStart; });
+all('[data-music-toggle]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.togglePause(); }; });
+all('[data-music-next]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.skip(); }; });
+all('[data-music-prev]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.prev(); }; });
 all('[data-music-queue]', (ol) => {
   ol.addEventListener('click', (e) => { const id = e.target.closest('[data-remove]')?.dataset.remove; if (id) S.queue?.remove(id); });
 });
-all('[data-music-talk]', (b) => { b.onclick = () => S.queue?.set('talk', S.queue.state.talk === 'dip' ? 'mute' : 'dip'); });
 all('[data-music-vol]', (r) => {
   r.addEventListener('input', () => all('[data-music-vol]', (o) => { if (o !== r) o.value = r.value; }));
   r.addEventListener('change', () => S.queue?.set('volume', Number(r.value) / 100)); // sent when released
 });
-$('#ride-music').addEventListener('click', (e) => { e.stopPropagation(); S.queue?.togglePause(); });
+$('#ride-music').addEventListener('click', (e) => e.stopPropagation()); // taps near the buttons don't exit ride mode
 
 /* ---------------- OFFLINE (QR) pairing ---------------- */
 
@@ -764,8 +868,9 @@ function endCall(reason) {
   clearTimeout(S.joinRetry);
   stopScan();
   S.queue?.close(); S.queue = null;
+  clearTimeout(S.btTest); S.btTest = null; btStatus('');
+  stopMediaButtons();
   musicAudio.srcObject = null;
-  S.remoteTalking = false;
   S.group?.leave(); S.group = null;
   $('#btn-g-unblock').hidden = true;
   $('#group-msg').hidden = true;
@@ -798,6 +903,20 @@ $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guar
 document.querySelectorAll('[data-name]').forEach((el) => el.addEventListener('input', () => {
   document.querySelectorAll('[data-name]').forEach((o) => { if (o !== el) o.value = el.value; });
 }));
+// Connection relay setting (home screen)
+try { $('#relay-input').value = localStorage.getItem('bikecom-turn') || ''; } catch { /* storage blocked */ }
+if (!$('#relay-input').value && relaySetting().trim() && relaySetting() !== '[]') $('#relay-status').textContent = 'Using the relay set up in the app (config.js).';
+$('#btn-relay-test').onclick = async () => {
+  const text = $('#relay-input').value.trim() || relaySetting();
+  $('#relay-status').textContent = 'Testing…';
+  const r = await testRelay(text);
+  $('#relay-status').textContent = r.msg;
+};
+$('#btn-relay-save').onclick = () => {
+  saveRelaySetting($('#relay-input').value);
+  $('#relay-status').textContent = $('#relay-input').value.trim() ? 'Saved. Used from the next call.' : 'Cleared.';
+};
+
 $('#btn-team-host').onclick = guard(hostTeam);
 $('#btn-team-join').onclick = () => showTeamJoin();
 $('#btn-team-go').onclick = guard(joinTeam);

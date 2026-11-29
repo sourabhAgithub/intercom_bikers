@@ -2,6 +2,7 @@
 // We use "non-trickle" ICE: wait until all connection candidates are known, then send one
 // offer/answer blob. That makes QR pairing possible (one code each way, no server).
 import { CONFIG } from './config.js';
+import { iceServers, hasRelay, forceRelay } from './turn.js';
 
 export async function getMic({ fake = false } = {}) {
   if (fake) {
@@ -95,7 +96,11 @@ export class VoiceLink extends EventTarget {
     super();
     this.stream = stream;
     this.offline = offline;
-    this.pc = new RTCPeerConnection({ iceServers: offline ? [] : CONFIG.iceServers, bundlePolicy: 'max-bundle' });
+    this.pc = new RTCPeerConnection({
+      iceServers: offline ? [] : iceServers(), // STUN + relay (TURN) if set up; none needed on the hotspot
+      iceTransportPolicy: !offline && forceRelay ? 'relay' : 'all',
+      bundlePolicy: 'max-bundle',
+    });
     this.pc.addEventListener('track', (e) => {
       const kind = this.pc.getTransceivers().indexOf(e.transceiver) === 1 ? 'music' : 'voice';
       this.emit('track', { track: e.track, kind });
@@ -104,6 +109,7 @@ export class VoiceLink extends EventTarget {
     this.trackAttached = false;
     this.musicTrack = null;
     this.dc = null;
+    this.createdAt = Date.now();
   }
 
   // Same id on both phones ("negotiated"), so no extra handshake is needed to open it.
@@ -130,7 +136,7 @@ export class VoiceLink extends EventTarget {
   get state() { return this.pc.connectionState; }
 
   async blob() {
-    await waitForIce(this.pc, this.offline ? 1500 : CONFIG.iceGatherTimeoutMs);
+    await waitForIce(this.pc, this.offline ? 1500 : hasRelay() ? CONFIG.iceGatherTimeoutWithRelayMs : CONFIG.iceGatherTimeoutMs);
     return trimSdp(this.pc.localDescription.sdp, { localOnly: this.offline });
   }
 

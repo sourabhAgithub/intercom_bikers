@@ -1,11 +1,10 @@
 // Plays this phone's songs for the shared queue (see musicqueue.js) and streams them to everyone in
 // the call over each link's music channel (see rtc.js). This phone hears the same mix locally.
 //
-//   <audio> (song file) → volume → duck → ├─ this phone's speaker/headset
-//                                        └─ MediaStream track → sent to the other phone(s)
+//   <audio> (song file) → volume → ├─ this phone's speaker/headset
+//                                 └─ MediaStream track → sent to the other phone(s)
 //
-// While anyone is talking the music is turned off ("mute", default) or lowered ("dip"), so voices
-// always come through, then it fades back in.
+// Volume is shared by everyone (set low so people can talk over the music).
 
 /** Events: 'ended' (the song finished or couldn't play), 'blocked' (browser wants a tap first) */
 export class MusicPlayer extends EventTarget {
@@ -20,18 +19,16 @@ export class MusicPlayer extends EventTarget {
 
     const src = this.ctx.createMediaElementSource(this.el);
     this.volume = this.ctx.createGain();
-    this.duckGain = this.ctx.createGain();
     const dest = this.ctx.createMediaStreamDestination();
-    src.connect(this.volume).connect(this.duckGain);
-    this.duckGain.connect(this.ctx.destination);
-    this.duckGain.connect(dest);
+    src.connect(this.volume);
+    this.volume.connect(this.ctx.destination);
+    this.volume.connect(dest);
     this.track = dest.stream.getAudioTracks()[0];
 
     const finished = () => { if (this.entryId) this.dispatchEvent(new Event('ended')); };
     this.el.addEventListener('ended', finished);
     this.el.addEventListener('error', () => { if (this.el.getAttribute('src')) finished(); });
-    this.talkMode = 'mute';
-    this.setVolume(0.35);
+    this.setVolume(0.3);
   }
 
   // Call from a tap (browsers only allow audio to start after a user gesture).
@@ -71,15 +68,6 @@ export class MusicPlayer extends EventTarget {
   // 0..1: how loud the music is for everyone (relative to voices).
   setVolume(v) {
     this.volume.gain.setTargetAtTime(Math.max(0, Math.min(1, v)), this.ctx.currentTime, 0.05);
-  }
-
-  // 'mute': music off while someone talks. 'dip': music lowered to 20%.
-  setTalkMode(mode) { this.talkMode = mode; }
-
-  // Fade out quickly when someone starts talking; bring the music back gently afterwards.
-  duck(on) {
-    const low = this.talkMode === 'dip' ? 0.2 : 0;
-    this.duckGain.gain.setTargetAtTime(on ? low : 1, this.ctx.currentTime, on ? 0.05 : 0.6);
   }
 
   close() {

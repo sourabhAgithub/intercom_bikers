@@ -36,19 +36,33 @@ speakers), switch both phones to **Strong**. It runs on the audio thread (`js/vo
 **Offline codes are short:** only the few connection fields a hotspot call needs are sent (~130–180 characters
 instead of ~1000), so the QR is about 3× coarser and scans quickly. See `js/compact.js`. Old long codes are still accepted.
 
-**Shared music queue (like a Spotify Jam, with songs on the phones):** on the call screen, anyone taps
-**Add songs** and picks songs stored on their phone (MP3, M4A, WAV…). Everyone sees one shared queue with who
-added each song, and anyone can **Pause**, **Skip** or remove (×) songs. Song files never leave their phone:
-when a song's turn comes, its owner's phone plays it and streams it to everyone (96 kbps stereo), then the next
-song's owner takes over. Works for rider ⇄ pillion and team calls, online or offline.
-- While anyone talks the music goes **off** (or **lower**; tap *While someone talks* to switch), then fades back.
-- *Music volume for everyone*, **Mute music** (just this phone), a big **Music on/off** button in Ride mode,
-  and headset/lock-screen play/pause/next buttons (where the headset sends them to the browser during a call).
-- One phone keeps the master copy of the queue (the member with the smallest id); if it leaves, the next takes
+**Shared music list (like a Spotify Jam, with songs on the phones):** on the call screen, anyone taps
+**Add songs** and picks songs stored on their phone (MP3, M4A, WAV…). Everyone sees one list, top to bottom:
+recently played (dimmed) → **now playing** (highlighted) → up next; new songs go to the end. Song files never
+leave their phone: when a song's turn comes, its owner's phone plays it and streams it to everyone (96 kbps
+stereo), then the next song's owner takes over. Works for rider ⇄ pillion and team calls, online or offline.
+- **⏮ Previous · ⏸ Pause / ▶ Resume · ⏭ Next** work for everyone, from any phone. Nothing switches on its
+  own: music changes only when someone presses a button, and people talk over it at the shared
+  *Music volume for everyone* (keep it low). Anyone can remove an upcoming song (×).
+- **Hands-free (Bluetooth buttons):** headset buttons, a Bluetooth handlebar music remote, and the lock
+  screen control the music for everyone: play/pause, next, previous. Any rider's remote works, not just the
+  phone whose song is playing: during a call every phone loops a tiny silent sound so the phone keeps treating
+  BikeCom as its music app. Remotes that pair as a keyboard (media keys) work too. Tap **Test Bluetooth
+  button** in the music panel and press your remote to check it before riding. Buy a remote with music
+  buttons (play/next/previous); camera-shutter remotes only send volume keys, which browsers can't use.
+  Ride mode also has big ⏮ ⏯ ⏭ buttons.
+- One phone keeps the master copy of the list (the member with the smallest id); if it leaves, the next takes
   over. Songs added by someone who leaves the call are dropped, since their phone has the files.
 - Limits: only files on the phones (browsers can't capture Spotify/YouTube Music); over Bluetooth headsets the
-  music sounds like call quality, because Bluetooth switches to its call mode while the mic is in use; spoken
-  commands aren't supported (phone browsers can't run speech recognition alongside the call's mic).
+  music sounds like call quality, because Bluetooth switches to its call mode while the mic is in use.
+
+**Wi-Fi ⇄ mobile data (connection relay):** if a call shows *Signal lost* or keeps reconnecting when a
+phone is on Wi-Fi, the networks are blocking a direct phone-to-phone link (home router + carrier address
+sharing). A relay (TURN) server fixes it and is only used when needed. Get a free one (e.g. metered.ca → TURN
+→ copy the credentials link) and either paste it on the home screen under **Connection relay** (per phone,
+tap *Test* then *Save*) or set `turn` in `js/config.js` for everyone. Add `?relay` to the address to force the
+relay and check it works (the call screen then says *Internet (relay server)*). Without a relay, the app warns
+after ~25 s that the phones can't reach each other directly.
 
 **Recommended ride setup:** rider turns on their **hotspot**, pillion connects to it, then pair (either method).
 The call screen should say **"Local Wi-Fi"**. With that route the call survives dead zones, because it
@@ -86,6 +100,7 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `js/rtc.js`: WebRTC voice link (non-trickle ICE, Opus, route detection)
 - `js/signal-online.js`: online pairing over ntfy.sh
 - `js/group.js`: group call (mesh of voice links, roster, auto-reconnect)
+- `js/turn.js`: connection relay (TURN) setting, loading and test
 - `js/musicqueue.js`: shared music queue (sync between phones, hand-over between song owners)
 - `js/music.js`: plays this phone's songs and streams them to the call
 - `js/voicegate.js`, `js/voicegate-worklet.js`: noise filter (sends sound only while you speak)

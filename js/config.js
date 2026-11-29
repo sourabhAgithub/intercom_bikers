@@ -12,20 +12,29 @@ export const CONFIG = {
   // Forget a group member whose link has been down this long (they probably left or lost signal).
   groupDropAfterMs: 45000,
 
-  // STUN lets two phones on different mobile networks find each other over the internet.
-  // On mobile carriers with strict NAT (common), a direct internet connection can fail. If so,
-  // add a TURN server here, e.g. { urls: 'turn:host:3478', username: '...', credential: '...' }.
-  // The hotspot setup never needs one.
+  // STUN lets two phones on different networks find each other over the internet.
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
 
+  // Relay (TURN) for when phones can't reach each other directly, typically one on home Wi-Fi and
+  // one on mobile data (router + carrier address sharing block the direct path). Used only as a
+  // fallback. Set ONE of these for everyone (each phone can also set its own under
+  // "Connection relay" on the home screen):
+  //   turn: 'https://YOURAPP.metered.live/api/v1/turn/credentials?apiKey=YOUR_KEY'   (Metered, free plan)
+  //   turn: [{ urls: 'turn:relay.example.com:3478', username: 'user', credential: 'pass' }]
+  // Note: anything here is visible to whoever opens the app, so use a free/limited account.
+  // Offline / hotspot calls never need it.
+  turn: '',
+
   // Shared music is sent in stereo at this bitrate (voice uses Opus defaults, ~32 kbps mono).
   musicBitrate: 96000,
 
-  // How long to wait for connection candidates before sending the offer/answer.
+  // How long to wait for connection candidates before sending the offer/answer
+  // (a bit longer with a relay, whose candidates take a moment to arrive).
   iceGatherTimeoutMs: 3000,
+  iceGatherTimeoutWithRelayMs: 5000,
 
   // How long a "disconnected" call may last before we try to reconnect.
   reconnectAfterMs: 4000,
