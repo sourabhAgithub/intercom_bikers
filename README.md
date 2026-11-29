@@ -44,6 +44,14 @@ stereo), then the next song's owner takes over. Works for rider ⇄ pillion and 
 - **⏮ Previous · ⏸ Pause / ▶ Resume · ⏭ Next** work for everyone, from any phone. Nothing switches on its
   own: music changes only when someone presses a button, and people talk over it at the shared
   *Music volume for everyone* (keep it low). Anyone can remove an upcoming song (×).
+- **Tap any song** in the list (played or upcoming) to play it now; the rest keep their places.
+- **Rider colors:** each rider has their own color (a colored initial in the members list, a color strip
+  and colored "Added by" on their songs), the same on every phone. In team calls each rider takes a color
+  nobody else is using; rider ⇄ pillion use fixed colors.
+- **Host decides who controls the music:** in a team call the host sees **♫ on / ♫ off** next to each rider.
+  Riders switched off can still add songs, but their ⏮ ⏯ ⏭, song taps and Bluetooth buttons are ignored
+  (enforced by the phone keeping the list, not just hidden). If the host leaves, everyone can control again.
+  In rider ⇄ pillion calls the rider is the host and both can control.
 - **Hands-free (Bluetooth buttons):** headset buttons, a Bluetooth handlebar music remote, and the lock
   screen control the music for everyone: play/pause, next, previous. Any rider's remote works, not just the
   phone whose song is playing: during a call every phone loops a tiny silent sound so the phone keeps treating

@@ -3,7 +3,8 @@
 // Everyone can add songs from their own phone. Song files never leave their owner's phone: when a
 // song's turn comes, its owner's phone plays it and streams it to everyone (music.js), then the next
 // song's owner takes over. Anyone can go to the previous/next song or pause/resume, for everyone.
-// Music only changes when someone presses a button; people talk over it.
+// Music only changes when someone presses a button; people talk over it. Tapping a song in the list
+// plays it. The call's host can turn music controls off for some riders (they can still add songs).
 //
 // One phone keeps the master copy of the queue: the "keeper", which is simply the member with the
 // smallest id, so every phone agrees without voting. Others send requests (add, skip, pause, …) to
@@ -12,8 +13,9 @@
 //
 // Messages over each link's data channel:
 //   mq-state {state}  keeper → everyone
-//   mq-add {entries} · mq-remove {id} · mq-skip {id} · mq-prev {id} · mq-ended {id} · mq-pause {paused}
-//   mq-set {key, value}  (volume)   member → keeper
+//   mq-add {entries} · mq-remove {id} · mq-skip {id} · mq-prev {id} · mq-jump {id} · mq-ended {id}
+//   mq-pause {paused} · mq-set {key, value} (volume)                         member → keeper
+//   mq-block {id, blocked}   host only: turn a rider's music controls off/on   host → keeper
 import { MusicPlayer } from './music.js';
 
 /**
@@ -21,6 +23,7 @@ import { MusicPlayer } from './music.js';
  *   members(): ids of everyone else in the call (even if briefly disconnected)
  *   reachable(): ids we can send to right now
  *   send(id, msg), setMusicTrack(track | null)
+ *   hostId(): the call's host (decides who may control the music), or null
  * }
  * Events: 'change' (queue, playback or settings changed), 'blocked' (tap needed to start a song)
  */
@@ -31,13 +34,22 @@ export class MusicQueue extends EventTarget {
     this.myName = myName;
     this.t = transport;
     // history: songs already played (oldest first), so "previous" can go back.
-    this.state = { v: 0, history: [], now: null, queue: [], paused: false, volume: 0.3 };
+    // blocked: riders the host turned music controls off for.
+    this.state = { v: 0, history: [], now: null, queue: [], paused: false, volume: 0.3, blocked: [] };
     this.files = new Map(); // entry id → File (only our own songs)
     this.counter = 0;
     this.player = null;
   }
 
   get keeper() { return [this.me, ...this.t.members()].sort()[0]; }
+
+  /** May this rider use the music controls? (The host always may; if the host left, everyone may.) */
+  canControl(id = this.me) {
+    const host = this.t.hostId();
+    if (!host || id === host || ![this.me, ...this.t.members()].includes(host)) return true;
+    return !(this.state.blocked || []).includes(id);
+  }
+  get isHost() { return this.t.hostId() === this.me; }
   get isKeeper() { return this.keeper === this.me; }
 
   emit(type) { this.dispatchEvent(new Event(type)); }
@@ -71,6 +83,8 @@ export class MusicQueue extends EventTarget {
   remove(id) { this.request({ t: 'mq-remove', id }); }
   skip() { if (this.state.now) this.request({ t: 'mq-skip', id: this.state.now.id }); }
   prev() { this.request({ t: 'mq-prev', id: this.state.now?.id || null }); }
+  jump(id) { if (id !== this.state.now?.id) this.request({ t: 'mq-jump', id }); }
+  setBlocked(id, blocked) { this.request({ t: 'mq-block', id, blocked }); }
   setPaused(paused) { this.request({ t: 'mq-pause', paused }); }
   togglePause() { if (this.state.now) this.setPaused(!this.state.paused); else this.play(); }
   // Play: resume; or, after the list has finished, start the last song again.
@@ -122,6 +136,9 @@ export class MusicQueue extends EventTarget {
 
   apply(msg, from) {
     const s = this.state;
+    s.blocked = s.blocked || [];
+    const CONTROLS = ['mq-remove', 'mq-skip', 'mq-prev', 'mq-jump', 'mq-pause', 'mq-set'];
+    if (CONTROLS.includes(msg.t) && !this.canControl(from)) return; // host turned their controls off
     switch (msg.t) {
       case 'mq-add':
         s.queue.push(...(msg.entries || []).filter((e) => e.owner === from).slice(0, 200));
@@ -142,6 +159,24 @@ export class MusicQueue extends EventTarget {
         break;
       case 'mq-pause':
         if (s.now) s.paused = !!msg.paused;
+        break;
+      case 'mq-jump': {
+        // Play the tapped song now; everything else keeps its place.
+        const qi = s.queue.findIndex((e) => e.id === msg.id);
+        const hi = s.history.findIndex((e) => e.id === msg.id);
+        if (qi >= 0) {
+          if (s.now) s.history = [...s.history, s.now].slice(-50);
+          s.now = s.queue.splice(qi, 1)[0];
+        } else if (hi >= 0) {
+          if (s.now) s.queue.unshift(s.now);
+          s.now = s.history.splice(hi, 1)[0];
+        } else return;
+        s.paused = false;
+        break;
+      }
+      case 'mq-block':
+        if (from !== this.t.hostId() || msg.id === from) return; // only the host decides
+        s.blocked = s.blocked.filter((id) => id !== msg.id).concat(msg.blocked ? [msg.id] : []);
         break;
       case 'mq-set':
         if (msg.key === 'volume') s.volume = Math.max(0, Math.min(1, Number(msg.value) || 0));

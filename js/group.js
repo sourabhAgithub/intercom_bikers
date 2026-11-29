@@ -3,8 +3,10 @@
 // other and swap connection details, exactly like rider ⇄ pillion online mode.
 //
 // Messages (all JSON over the relay; `to` means "only for this member"):
-//   g-hello  { name, to? }        "I'm here" (broadcast on join, and again while someone is missing)
-//   g-here   { name, to }         reply to a hello so the newcomer learns about us
+//   g-hello  { name, host?, to? } "I'm here" (broadcast on join, and again while someone is missing)
+//   g-here   { name, host?, to }  reply to a hello so the newcomer learns about us
+// host: true from the member who tapped "Host a team call" (they decide who controls the music).
+// color: each member's own color (see pickColor), so everyone shows the same color for them.
 //   g-offer  { to, session, sdp } / g-answer { to, session, sdp }
 //   g-bye    {}                   leaving
 // For every pair, the member with the smaller id makes the offer, so two phones never offer
@@ -14,16 +16,21 @@ import { VoiceLink } from './rtc.js';
 import { OnlineSignal } from './signal-online.js';
 import { pack, unpack } from './pack.js';
 
+// Rider colors, most distinct first. Each member keeps one nobody else in the call is using.
+export const RIDER_COLORS = ['#ffb020', '#4cc3ff', '#ff6b9a', '#5fe08f', '#b693ff', '#2fd6c4', '#ff5a5a', '#c6e84f', '#6f8cff', '#d8dbe6'];
+
 /** Events: 'change' (roster or a link state changed), 'members' (someone joined/left/reconnected),
  *  'relayerror' (detail: Error: the relay refused a message, e.g. its daily limit),
  *  'blocked' (browser blocked autoplay), 'track' (detail: { track, kind: 'voice' | 'music' }),
  *  'data' (detail: { from, msg }: an app message from a member, e.g. the shared music queue) */
 export class GroupCall extends EventTarget {
-  constructor(code, stream, name) {
+  constructor(code, stream, name, { host = false } = {}) {
     super();
     this.code = code;
     this.stream = stream;
     this.name = name;
+    this.host = host;
+    this.color = RIDER_COLORS[Math.floor(Math.random() * 6)]; // one of the 6 most distinct, until we see who's here
     this.signal = new OnlineSignal(code, CONFIG.groupTopicPrefix);
     this.id = this.signal.id;
     this.peers = new Map(); // id → { id, name, link, audio, session, offeredAt, lostAt }
@@ -57,6 +64,8 @@ export class GroupCall extends EventTarget {
       id: p.id,
       name: p.name || 'Rider ' + p.id.slice(0, 3).toUpperCase(),
       state: p.link?.state || 'new',
+      host: p.host,
+      color: p.color,
       stuck: p.link?.state !== 'connected' && !!p.lostAt && Date.now() - p.lostAt > 25000, // can't get through
     }));
   }
@@ -71,18 +80,21 @@ export class GroupCall extends EventTarget {
 
   hello(to) {
     this.lastHello = Date.now();
-    return this.send({ type: 'g-hello', name: this.name, ...(to ? { to } : {}) });
+    return this.send({ type: 'g-hello', name: this.name, host: this.host, color: this.color, ...(to ? { to } : {}) });
   }
 
-  upsert(id, name) {
+  upsert(id, name, host, color) {
     let p = this.peers.get(id);
     const isNew = !p;
     if (!p) {
-      p = { id, name, link: null, audio: null, musicAudio: null, session: null, offeredAt: 0, lostAt: Date.now() };
+      p = { id, name, host: !!host, color, link: null, audio: null, musicAudio: null, session: null, offeredAt: 0, lostAt: Date.now() };
       this.peers.set(id, p);
-    } else if (name) {
-      p.name = name;
+    } else {
+      if (name) p.name = name;
+      if (host !== undefined && !!host !== p.host) { p.host = !!host; this.emit('members'); }
+      if (color && color !== p.color) { p.color = color; this.emit('change'); }
     }
+    this.pickColor();
     if (isNew) { this.emit('change'); this.emit('members'); }
     return { p, isNew };
   }
@@ -92,11 +104,11 @@ export class GroupCall extends EventTarget {
     if (m.to && m.to !== this.id) return; // meant for someone else
 
     if (m.type === 'g-hello') {
-      const { p, isNew } = this.upsert(m.from, m.name);
-      if (isNew || p.link?.state !== 'connected') await this.send({ type: 'g-here', to: p.id, name: this.name });
+      const { p, isNew } = this.upsert(m.from, m.name, m.host, m.color);
+      if (isNew || p.link?.state !== 'connected') await this.send({ type: 'g-here', to: p.id, name: this.name, host: this.host, color: this.color });
       this.maybeOffer(p);
     } else if (m.type === 'g-here') {
-      const { p } = this.upsert(m.from, m.name);
+      const { p } = this.upsert(m.from, m.name, m.host, m.color);
       this.maybeOffer(p);
     } else if (m.type === 'g-offer') {
       const { p } = this.upsert(m.from);
@@ -211,6 +223,19 @@ export class GroupCall extends EventTarget {
 
 
   memberIds() { return [...this.peers.keys()]; }
+
+  // If someone already has our color, the newer pick (larger id) moves to a free one and re-announces.
+  pickColor() {
+    const taken = new Set([...this.peers.values()].map((p) => p.color).filter(Boolean));
+    const clash = [...this.peers.values()].some((p) => p.color === this.color && p.id < this.id);
+    if (!clash) return;
+    this.color = RIDER_COLORS.find((c) => !taken.has(c)) || this.color;
+    this.emit('change');
+    this.hello(); // tell everyone our new color
+  }
+  colorOf(id) { return id === this.id ? this.color : this.peers.get(id)?.color; }
+  // The host's id (us, or the member who announced host: true), or null if the host has left.
+  hostId() { return this.host ? this.id : [...this.peers.values()].find((p) => p.host)?.id || null; }
   reachableIds() { return [...this.peers.values()].filter((p) => p.link?.dataOpen).map((p) => p.id); }
   sendTo(id, msg) { return this.peers.get(id)?.link?.sendData(msg) || false; }
   nameOf(id) { return this.roster().find((p) => p.id === id)?.name || 'Someone'; }

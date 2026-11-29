@@ -4,7 +4,7 @@ import { getMic, VoiceLink } from './rtc.js';
 import { OnlineSignal, newRoomCode, normaliseCode } from './signal-online.js';
 import { drawQr, scanQr } from './qr.js';
 import { pack, unpack } from './pack.js';
-import { GroupCall } from './group.js';
+import { GroupCall, RIDER_COLORS } from './group.js';
 import { compactSdp, expandSdp, isCompact } from './compact.js';
 import { VoiceGate, GATE_MODES, GATE_LABEL } from './voicegate.js';
 import { MusicQueue } from './musicqueue.js';
@@ -381,7 +381,7 @@ function groupName() {
 
 const inviteLink = (code) => `${location.origin}${location.pathname}#group=${code}`;
 
-async function startGroup(code) {
+async function startGroup(code, { host = false } = {}) {
   const name = groupName();
   try { localStorage.setItem('bikecom-team', code); } catch { /* storage blocked */ }
   S.role = 'member'; S.mode = 'group';
@@ -398,12 +398,13 @@ async function startGroup(code) {
   show('group');
   setStatus('Connecting to relay…');
   S.group?.leave();
-  const group = new GroupCall(code, S.stream, name);
+  const group = new GroupCall(code, S.stream, name, { host });
   S.group = group;
   group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
   group.addEventListener('track', (e) => { if (e.detail.kind === 'voice') S.gate?.addRemote(e.detail.track); });
   newQueue(group.id, name || 'Rider ' + group.id.slice(0, 3).toUpperCase(), {
     members: () => group.memberIds(),
+    hostId: () => group.hostId(),
     reachable: () => group.reachableIds(),
     send: (id, msg) => group.sendTo(id, msg),
     setMusicTrack: (track) => group.setMusicTrack(track),
@@ -418,7 +419,7 @@ async function startGroup(code) {
 
 // Host: make a new code and open the call; the call screen shows the code, invite QR and share button.
 // (Under the hood everyone is equal, so the call keeps going even if the host leaves.)
-const hostTeam = () => startGroup(newRoomCode());
+const hostTeam = () => startGroup(newRoomCode(), { host: true });
 
 // Join: scan the host's invite QR, or type the code.
 function showTeamJoin(code) {
@@ -493,18 +494,37 @@ function renderGroup() {
 
   const ul = $('#roster');
   ul.replaceChildren();
-  const addRow = (name, state, level) => {
+  const q = S.queue;
+  const dj = q?.state.now?.owner;
+  const addRow = ({ id, name, state, level, host, toggle }) => {
     const li = document.createElement('li');
+    li.style.setProperty('--who', colorFor(id));
+    const av = document.createElement('span'); av.className = 'avatar'; av.textContent = (name || '?').trim().charAt(0).toUpperCase();
     const dot = document.createElement('span'); dot.className = 'dot ' + level;
+    av.append(dot);
     const who = document.createElement('span'); who.className = 'who'; who.textContent = name;
+    if (host) { const b = document.createElement('small'); b.className = 'badge'; b.textContent = 'Host'; who.append(' ', b); }
     const st = document.createElement('span'); st.className = 'st'; st.textContent = state;
-    li.append(dot, who, st);
+    li.append(av, who, st);
+    if (toggle) li.append(toggle);
     ul.append(li);
   };
   const me = S.muted ? 'Mic muted' : S.speaking ? 'Speaking' : S.speaking === false ? 'Quiet' : 'Mic on';
-  addRow((g.name || 'You') + ' (you)', me, S.muted ? 'bad' : 'ok');
-  const dj = S.queue?.state.now?.owner;
-  for (const p of people) addRow(p.name, (STATE_LABEL[p.state] || p.state) + (p.id === dj ? ' · ♫ playing' : ''), p.state === 'connected' ? 'ok' : 'warn');
+  addRow({ id: g.id, name: (g.name || 'You') + ' (you)', state: me + (g.id === dj ? ' · ♫' : ''), level: S.muted ? 'bad' : 'ok', host: g.host });
+  for (const p of people) {
+    // The host gets a ♫ on/off button per rider: may they use the music controls?
+    let toggle = null;
+    if (q?.isHost && !p.host) {
+      const allowed = q.canControl(p.id);
+      toggle = document.createElement('button');
+      toggle.className = 'perm' + (allowed ? ' on' : '');
+      toggle.textContent = allowed ? '♫ on' : '♫ off';
+      toggle.title = allowed ? 'Can control the music. Tap to turn off.' : "Can't control the music. Tap to allow.";
+      toggle.onclick = () => q.setBlocked(p.id, allowed);
+    }
+    addRow({ id: p.id, name: p.name, state: (STATE_LABEL[p.state] || p.state) + (p.id === dj ? ' · ♫' : ''),
+      level: p.state === 'connected' ? 'ok' : 'warn', host: p.host, toggle });
+  }
   renderMusic();
 
   let text, level;
@@ -550,6 +570,14 @@ function playMusicIn(track) {
 
 const otherRole = () => (S.role === 'rider' ? 'pillion' : 'rider');
 
+// Each rider's color, the same on every phone. Rider ⇄ pillion: fixed. Team call: each member keeps
+// a color nobody else in the call uses and announces it (group.js).
+const FIXED_COLORS = { rider: RIDER_COLORS[0], pillion: RIDER_COLORS[1] };
+function colorFor(id) {
+  if (FIXED_COLORS[id]) return FIXED_COLORS[id];
+  return S.group?.colorOf(id) || 'var(--muted)';
+}
+
 function newQueue(myId, myName, transport) {
   S.queue?.close();
   const q = new MusicQueue(myId, myName, transport);
@@ -563,6 +591,7 @@ function newQueue(myId, myName, transport) {
 function newPairQueue() {
   return newQueue(S.role, S.role === 'rider' ? 'Rider' : 'Pillion', {
     members: () => (S.link ? [otherRole()] : []),
+    hostId: () => 'rider', // rider ⇄ pillion: the rider is the host
     reachable: () => (S.link?.dataOpen ? [otherRole()] : []),
     send: (id, msg) => S.link?.sendData(msg),
     setMusicTrack: (track) => S.link?.setMusicTrack(track),
@@ -576,8 +605,9 @@ function renderMusic() {
   const st = q?.state;
   const now = st?.now;
   const next = st?.queue || [];
-  const played = (st?.history || []).slice(-3); // last few, dimmed, so "previous" makes sense
+  const played = st?.history || []; // already played (dimmed); tap one to hear it again
   const byText = (e) => (e.owner === q.me ? 'Added by you' : 'Added by ' + e.by);
+  const allowed = !q || q.canControl();
 
   let sub = 'Add songs from your phone. Everyone can add to the list.';
   if (now) sub = (now.owner === q.me ? 'Playing from your phone' : byText(now)) + (st.paused ? ' · paused for everyone' : '');
@@ -590,20 +620,26 @@ function renderMusic() {
     el.textContent = st?.paused ? (short ? '▶' : '▶ Resume') : (short ? '⏸' : '⏸ Pause');
     el.setAttribute('aria-label', st?.paused ? 'Resume music for everyone' : 'Pause music for everyone');
   });
-  all('[data-music-prev]', (el) => { el.disabled = !st?.history.length; });
-  all('[data-music-next]', (el) => { el.disabled = !now; });
+  all('[data-music-prev]', (el) => { el.disabled = !allowed || !st?.history.length; });
+  all('[data-music-next]', (el) => { el.disabled = !allowed || !now; });
+  all('[data-music-toggle]', (el) => { el.disabled = !allowed || (!now && !st?.history.length); });
+  all('[data-music-vol]', (el) => { el.disabled = !allowed; });
+  all('[data-music-locked]', (el) => { el.hidden = allowed; });
 
-  // One list, top to bottom: recently played (dimmed) → now playing → up next (new songs go last).
+  // One list, top to bottom: played (dimmed) → now playing → up next (new songs go last).
+  // Each song shows its rider's color; tap a song to play it (if the host allows you to).
   const row = (e, cls, mark, removable) => {
     const li = document.createElement('li');
-    li.className = cls;
+    li.className = cls + (allowed && cls !== 'now' ? ' tappable' : '');
+    li.style.setProperty('--who', colorFor(e.owner));
+    if (allowed && cls !== 'now') { li.dataset.jump = e.id; li.title = 'Play this song now'; }
     const n = document.createElement('span'); n.className = 'n'; n.textContent = mark;
     const t = document.createElement('span'); t.className = 't';
     const b = document.createElement('b'); b.textContent = e.title;
     const by = document.createElement('small'); by.textContent = byText(e);
     t.append(b, by);
     li.append(n, t);
-    if (removable) {
+    if (removable && allowed) {
       const x = document.createElement('button'); x.textContent = '×'; x.dataset.remove = e.id;
       x.setAttribute('aria-label', 'Remove ' + e.title);
       li.append(x);
@@ -615,7 +651,15 @@ function renderMusic() {
     ...(now ? [row(now, 'now', '♫', false)] : []),
     ...next.map((e, i) => row(e, 'next', String(i + 1), true)),
   ] : [];
-  all('[data-music-queue]', (ol, i) => { ol.replaceChildren(...(i ? items.map((li) => li.cloneNode(true)) : items)); });
+  all('[data-music-queue]', (ol, i) => {
+    ol.replaceChildren(...(i ? items.map((li) => li.cloneNode(true)) : items));
+    // Keep the playing song in view when it changes (the played list can get long).
+    if (now && ol.dataset.nowId !== now.id) {
+      ol.dataset.nowId = now.id;
+      const cur = ol.querySelector('li.now');
+      if (cur) ol.scrollTop = Math.max(0, cur.offsetTop - ol.offsetTop - 60);
+    }
+  });
   all('[data-music-settings]', (el) => { el.hidden = !now && !next.length; });
   all('[data-music-vol]', (el) => { if (st && document.activeElement !== el) el.value = Math.round(st.volume * 100); });
 
@@ -662,7 +706,7 @@ const ACTION_LABEL = { play: 'Play', pause: 'Pause', playpause: 'Play/Pause', ne
 function mediaAction(action) {
   if (S.btTest) return btTestGot(action);
   const q = S.queue;
-  if (!q) return;
+  if (!q || !q.canControl()) return; // the host turned music controls off for this rider
   if (action === 'play') q.play();
   else if (action === 'pause') { if (q.state.now) q.setPaused(true); }
   else if (action === 'playpause') q.togglePause();
@@ -737,7 +781,12 @@ all('[data-music-toggle]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.
 all('[data-music-next]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.skip(); }; });
 all('[data-music-prev]', (b) => { b.onclick = (e) => { e.stopPropagation(); S.queue?.prev(); }; });
 all('[data-music-queue]', (ol) => {
-  ol.addEventListener('click', (e) => { const id = e.target.closest('[data-remove]')?.dataset.remove; if (id) S.queue?.remove(id); });
+  ol.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-remove]')?.dataset.remove;
+    if (rm) return S.queue?.remove(rm);
+    const jump = e.target.closest('[data-jump]')?.dataset.jump;
+    if (jump) S.queue?.jump(jump);
+  });
 });
 all('[data-music-vol]', (r) => {
   r.addEventListener('input', () => all('[data-music-vol]', (o) => { if (o !== r) o.value = r.value; }));
