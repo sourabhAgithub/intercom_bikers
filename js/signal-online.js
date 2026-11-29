@@ -16,10 +16,10 @@ export function normaliseCode(code) {
 
 /** Events: 'message' (detail: { type, from, ...payload }) */
 export class OnlineSignal extends EventTarget {
-  constructor(room) {
+  constructor(room, prefix = CONFIG.topicPrefix) {
     super();
     this.id = crypto.randomUUID();
-    this.topic = CONFIG.topicPrefix + room;
+    this.topic = prefix + room;
     this.es = null;
   }
 

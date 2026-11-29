@@ -4,15 +4,23 @@ import { getMic, VoiceLink } from './rtc.js';
 import { OnlineSignal, newRoomCode, normaliseCode } from './signal-online.js';
 import { drawQr, scanQr } from './qr.js';
 import { pack, unpack } from './pack.js';
+import { GroupCall } from './group.js';
+import { compactSdp, expandSdp, isCompact } from './compact.js';
+import { VoiceGate, GATE_MODES, GATE_LABEL } from './voicegate.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
 const FAKE_MIC = params.has('fake'); // ?fake=1 → test tone instead of microphone
 
 const S = {
-  role: null,        // 'rider' | 'pillion'
-  mode: null,        // 'online' | 'offline'
-  stream: null,      // our microphone
+  role: null,        // 'rider' | 'pillion' | 'member' (group)
+  mode: null,        // 'online' | 'offline' | 'group'
+  group: null,       // GroupCall (group mode only)
+  raw: null,         // our microphone, untouched
+  stream: null,      // what we send: the mic after the noise gate (or the raw mic if unsupported)
+  gate: null,        // VoiceGate
+  gateMode: 'normal',
+  speaking: null,    // true/false from the gate, null when the filter is off
   link: null,        // VoiceLink
   signal: null,      // OnlineSignal (online mode only)
   session: null,     // id of the current offer/answer round (online mode)
@@ -55,21 +63,58 @@ function updateNet() {
   pill.className = 'pill ' + (navigator.onLine ? 'on' : 'off');
 }
 function selectedMode() { return document.querySelector('input[name=mode]:checked').value; }
+function selectedKind() { return selectedMode() === 'online' ? document.querySelector('input[name=kind]:checked').value : 'pair'; }
 function updateModeHint() {
-  $('#mode-hint').textContent = selectedMode() === 'online'
-    ? 'Both phones need internet to pair. After that, voice goes straight between the phones.'
-    : "No internet needed. The pillion's phone must be on the rider's hotspot (or the same Wi-Fi).";
+  const online = selectedMode() === 'online';
+  const group = selectedKind() === 'group';
+  $('#kind-field').hidden = !online; // group calls need the relay, so they're online only
+  $('#pair-actions').hidden = group;
+  $('#group-actions').hidden = !group;
+  $('#mode-hint').textContent = !online
+    ? "No internet needed. The pillion's phone must be on the rider's hotspot (or the same Wi-Fi)."
+    : group
+      ? `Everyone needs internet. Each phone talks directly to every other phone, so it works best with up to ${CONFIG.groupSoftMax} people.`
+      : 'Both phones need internet to pair. After that, voice goes straight between the phones.';
 }
 window.addEventListener('online', updateNet);
 window.addEventListener('offline', updateNet);
-document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', updateModeHint));
+document.querySelectorAll('input[name=mode], input[name=kind]').forEach((r) => r.addEventListener('change', updateModeHint));
 
 /* ---------------- mic, audio, wake lock ---------------- */
 
 async function ensureMic() {
   if (!window.isSecureContext) throw new Error('Open this page over https (or localhost). Browsers block the mic on plain http.');
-  if (!S.stream) S.stream = await getMic({ fake: FAKE_MIC });
-  S.stream.getAudioTracks().forEach((t) => { t.enabled = !S.muted; });
+  if (!S.stream) {
+    S.raw = await getMic({ fake: FAKE_MIC });
+    S.gate = await VoiceGate.create(S.raw, S.gateMode).catch((e) => { console.warn('Noise filter unavailable', e); return null; });
+    S.gate?.addEventListener('speaking', (e) => { S.speaking = e.detail; renderGate(); renderGroup(); });
+    S.stream = S.gate?.stream || S.raw;
+    renderGate();
+  }
+  setMuted(S.muted);
+}
+
+/* ---------------- noise filter (voice gate) ---------------- */
+
+function renderGate() {
+  document.querySelectorAll('[data-gate]').forEach((b) => { b.textContent = 'Noise filter: ' + GATE_LABEL[S.gateMode]; });
+  let text = 'Sending all sound';
+  let cls = 'vu';
+  if (S.stream && !S.gate) text = 'Noise filter not supported in this browser';
+  else if (S.muted) { text = 'Muted'; cls = 'vu muted'; }
+  else if (S.gateMode !== 'off') {
+    text = S.speaking ? 'Speaking' : 'Quiet · others hear silence';
+    if (S.speaking) cls = 'vu on';
+  }
+  document.querySelectorAll('[data-vu]').forEach((el) => { el.textContent = text; el.className = cls; });
+}
+function cycleGate() {
+  S.gateMode = GATE_MODES[(GATE_MODES.indexOf(S.gateMode) + 1) % GATE_MODES.length];
+  try { localStorage.setItem('bikecom-gate', S.gateMode); } catch { /* storage blocked */ }
+  S.gate?.setMode(S.gateMode);
+  if (S.gateMode === 'off') S.speaking = null;
+  renderGate();
+  renderGroup();
 }
 
 const remoteAudio = $('#remote-audio');
@@ -79,20 +124,22 @@ function playRemote(track) {
     .catch(() => { $('#btn-unblock').hidden = false; });
 }
 
+function setWakeHint(text) {
+  document.querySelectorAll('[data-wake-hint]').forEach((el) => { el.textContent = text; });
+}
 async function requestWake() {
   S.wantWake = true;
-  const hint = $('#wake-hint');
   if (!('wakeLock' in navigator)) {
-    hint.textContent = "This browser can't keep the screen awake. Set your screen timeout to the maximum, or the call may stop when the screen locks.";
+    setWakeHint("This browser can't keep the screen awake. Set your screen timeout to the maximum, or the call may stop when the screen locks.");
     return;
   }
   if (S.wake || document.visibilityState !== 'visible') return;
   try {
     S.wake = await navigator.wakeLock.request('screen');
     S.wake.addEventListener('release', () => { S.wake = null; });
-    hint.textContent = 'The screen stays on during the call. Use Ride mode to black it out and save battery.';
+    setWakeHint('The screen stays on during the call. Use Ride mode to dim it and save battery.');
   } catch (e) {
-    hint.textContent = 'Could not keep the screen awake (' + e.message + '). Turn off battery saver or raise your screen timeout.';
+    setWakeHint('Could not keep the screen awake (' + e.message + '). Turn off battery saver or raise your screen timeout.');
   }
 }
 function releaseWake() {
@@ -103,6 +150,7 @@ function releaseWake() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (S.wantWake) requestWake();   // wake lock is dropped whenever the page is hidden
+  S.gate?.resume();                // audio processing may have been suspended
   checkHealth();                   // the page may have been paused: re-check the link
 });
 
@@ -142,6 +190,9 @@ function onLinkState(state) {
 function renderCall(text, level) {
   $('#call-state').textContent = text;
   $('#call-dot').className = 'dot ' + level;
+  renderRide(text, level);
+}
+function renderRide(text, level) {
   $('#ride-dot').className = 'dot ' + level;
   $('#ride-text').textContent = text;
 }
@@ -271,7 +322,118 @@ async function onPillionMessage(m) {
   }
 }
 
+/* ---------------- GROUP call (online) ---------------- */
+
+function groupName() {
+  const name = $('#group-name').value.trim().slice(0, 20);
+  try { localStorage.setItem('bikecom-name', name); } catch { /* storage blocked: fine */ }
+  return name;
+}
+
+async function startGroup(code) {
+  S.role = 'member'; S.mode = 'group';
+  await ensureMic();
+  requestWake();
+  $('#group-code').textContent = code;
+  $('#roster').innerHTML = '';
+  $('#group-msg').hidden = true;
+  show('group');
+  setStatus('Connecting to relay…');
+  S.group?.leave();
+  const group = new GroupCall(code, S.stream, groupName());
+  S.group = group;
+  group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
+  group.addEventListener('blocked', () => { $('#btn-g-unblock').hidden = false; });
+  await group.start();
+  renderGroup();
+}
+
+// One button for everyone: whoever connects first just waits; the rest find them by the same code.
+async function connectTeam() {
+  const code = normaliseCode($('#team-code').value);
+  if (code.length !== 6) {
+    $('#team-code').focus();
+    return setStatus(code ? 'The team code has 6 letters/numbers.' : 'Enter your team code, or tap "New code" and share it.');
+  }
+  try { localStorage.setItem('bikecom-team', code); } catch { /* storage blocked */ }
+  await startGroup(code);
+}
+
+const STATE_LABEL = {
+  connected: 'Connected', connecting: 'Connecting…', new: 'Connecting…',
+  disconnected: 'Signal lost, reconnecting…', failed: 'Reconnecting…', closed: 'Reconnecting…',
+};
+function renderGroup() {
+  const g = S.group;
+  if (!g) return;
+  const people = g.roster();
+  const total = people.length;
+  const ok = g.connectedCount;
+
+  const ul = $('#roster');
+  ul.replaceChildren();
+  const addRow = (name, state, level) => {
+    const li = document.createElement('li');
+    const dot = document.createElement('span'); dot.className = 'dot ' + level;
+    const who = document.createElement('span'); who.className = 'who'; who.textContent = name;
+    const st = document.createElement('span'); st.className = 'st'; st.textContent = state;
+    li.append(dot, who, st);
+    ul.append(li);
+  };
+  const me = S.muted ? 'Mic muted' : S.speaking ? 'Speaking' : S.speaking === false ? 'Quiet' : 'Mic on';
+  addRow((g.name || 'You') + ' (you)', me, S.muted ? 'bad' : 'ok');
+  for (const p of people) addRow(p.name, STATE_LABEL[p.state] || p.state, p.state === 'connected' ? 'ok' : 'warn');
+
+  let text, level;
+  if (!total) { text = 'Waiting for others to join…'; level = 'warn'; }
+  else { text = `${ok} of ${total} connected`; level = ok === total ? 'ok' : ok ? 'warn' : 'bad'; }
+  if (current === 'group') setStatus(total ? text : 'Share the code. Waiting for others to join…');
+  renderRide('Group · ' + text, level);
+
+  const msg = $('#group-msg');
+  if (total + 1 > CONFIG.groupSoftMax) {
+    msg.textContent = `${total + 1} people in the group. Each phone sends its voice to everyone, so with this many the sound may break up on weak mobile data.`;
+    msg.hidden = false;
+  } else if (!navigator.onLine) {
+    msg.textContent = 'No internet. Members who drop out will reconnect when signal returns.';
+    msg.hidden = false;
+  } else {
+    msg.hidden = true;
+  }
+}
+
 /* ---------------- OFFLINE (QR) pairing ---------------- */
+
+// Short code when possible (~130 chars, easy QR), full description otherwise.
+async function offlineCode(t, sdp) {
+  return compactSdp(sdp, t) || pack({ t, sdp });
+}
+
+// "Send code" (share sheet: Quick Share / AirDrop work with no internet) and "Paste code".
+function updateCodeActions() {
+  const hasCode = !$('#qr-box').hidden && !!$('#qr-text-out').value;
+  $('#btn-share').hidden = !hasCode;
+  $('#btn-paste').hidden = !S.qrHandler;
+  $('#code-actions').hidden = !hasCode && !S.qrHandler;
+}
+async function shareCode() {
+  const code = $('#qr-text-out').value;
+  if (navigator.share) {
+    try { await navigator.share({ text: code }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  await navigator.clipboard?.writeText(code);
+  setStatus('Code copied. Send it to the other phone any way you like, then they tap "Paste code".');
+}
+async function pasteCode() {
+  let text = '';
+  try { text = await navigator.clipboard.readText(); } catch { /* blocked: fall back to the text box */ }
+  if (!text.trim()) {
+    document.querySelector('#screen-qr details').open = true;
+    $('#qr-text-in').focus();
+    return setStatus('Paste the code into the box below, then tap "Use pasted code".');
+  }
+  await handleCode(text);
+}
 
 function qrShow(code, step) {
   stopScan();
@@ -279,6 +441,7 @@ function qrShow(code, step) {
   $('#qr-box').hidden = false;
   $('#qr-text-out').value = code;
   $('#qr-step').textContent = step;
+  updateCodeActions();
   console.log(`[BikeCom] QR payload: ${code.length} chars`);
 }
 function qrAction(label, handler) {
@@ -287,6 +450,7 @@ function qrAction(label, handler) {
   btn.textContent = label || '';
   btn.onclick = label ? guard(startScan) : null;
   S.qrHandler = handler;
+  updateCodeActions();
 }
 async function startScan() {
   $('#qr-box').hidden = true;
@@ -308,7 +472,7 @@ function stopScan() { S.scanner?.stop(); S.scanner = null; $('#scan-box').hidden
 async function handleCode(text) {
   if (!S.qrHandler) return;
   let data;
-  try { data = await unpack(text); } catch { throw new Error("That isn't a BikeCom code. Try again."); }
+  try { data = isCompact(text) ? expandSdp(text) : await unpack(text); } catch { throw new Error("That isn't a BikeCom code. Try again."); }
   await S.qrHandler(data);
 }
 
@@ -325,7 +489,7 @@ async function hostQr() {
   setStatus('');
   const link = newLink(true);
   const sdp = await link.createOffer();
-  qrShow(await pack({ t: 'o', sdp }), "Step 1 of 2: let the pillion scan this. Then scan the pillion's code.");
+  qrShow(await offlineCode('o', sdp), "Step 1 of 2: send this to the pillion (or let them scan it). Then get the pillion's code back.");
   qrAction("Scan pillion's code", async (data) => {
     if (data.t !== 'a') throw new Error("That's not the pillion's answer code.");
     await link.acceptAnswer(data.sdp);
@@ -348,7 +512,7 @@ async function joinQr() {
     const link = newLink(true);
     $('#qr-step').textContent = 'Preparing your code…';
     const sdp = await link.acceptOffer(data.sdp);
-    qrShow(await pack({ t: 'a', sdp }), 'Step 2 of 2: let the rider scan this.');
+    qrShow(await offlineCode('a', sdp), 'Step 2 of 2: send this back to the rider (or let them scan it).');
     qrAction(null, null);
     setStatus('Waiting for the rider to scan…');
   });
@@ -360,12 +524,17 @@ function endCall(reason) {
   if (S.signal && reason == null) S.signal.send({ type: 'bye' }).catch(() => {});
   clearInterval(S.joinRetry);
   stopScan();
+  S.group?.leave(); S.group = null;
+  $('#btn-g-unblock').hidden = true;
+  $('#group-msg').hidden = true;
   S.link?.close(); S.link = null;
   S.signal?.close(); S.signal = null;
-  S.stream?.getTracks().forEach((t) => t.stop()); S.stream = null;
+  S.raw?.getTracks().forEach((t) => t.stop()); S.raw = null;
+  S.gate?.close(); S.gate = null;
+  S.stream = null; S.speaking = null;
   remoteAudio.srcObject = null;
-  S.everConnected = false; S.session = null; S.muted = false;
-  $('#btn-mute').classList.remove('muted'); $('#btn-mute').textContent = 'Mute mic';
+  S.everConnected = false; S.session = null;
+  setMuted(false);
   $('#ride').hidden = true;
   $('#call-path').textContent = '';
   releaseWake();
@@ -384,6 +553,10 @@ $('#btn-join').onclick = guard(() => {
 });
 $('#btn-join-go').onclick = guard(joinOnline);
 $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(joinOnline)(); });
+$('#btn-team-go').onclick = guard(connectTeam);
+$('#btn-team-new').onclick = () => { $('#team-code').value = newRoomCode(); setStatus('New code made. Share it with your team, then tap Connect.'); };
+$('#team-code').addEventListener('input', (e) => { e.target.value = normaliseCode(e.target.value); });
+$('#team-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(connectTeam)(); });
 $('#join-code').addEventListener('input', (e) => { e.target.value = normaliseCode(e.target.value); });
 document.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = () => endCall(null); });
 
@@ -391,17 +564,27 @@ $('#btn-copy').onclick = () => {
   const t = $('#qr-text-out');
   navigator.clipboard?.writeText(t.value).catch(() => { t.select(); document.execCommand('copy'); });
 };
+$('#btn-share').onclick = guard(shareCode);
+$('#btn-paste').onclick = guard(pasteCode);
 $('#btn-paste-go').onclick = guard(() => handleCode($('#qr-text-in').value));
 
-$('#btn-mute').onclick = () => {
-  S.muted = !S.muted;
-  S.link?.setMuted(S.muted);
-  $('#btn-mute').classList.toggle('muted', S.muted);
-  $('#btn-mute').textContent = S.muted ? 'Unmute mic' : 'Mute mic';
-};
-$('#btn-ride').onclick = () => { $('#ride').hidden = false; };
+function setMuted(muted) {
+  S.muted = muted;
+  // Disable both the raw mic and the filtered track that every link shares.
+  [S.raw, S.stream].forEach((s) => s?.getAudioTracks().forEach((t) => { t.enabled = !muted; }));
+  document.querySelectorAll('[data-mute]').forEach((b) => {
+    b.classList.toggle('muted', muted);
+    b.textContent = muted ? 'Unmute mic' : 'Mute mic';
+  });
+  renderGate();
+  renderGroup();
+}
+document.querySelectorAll('[data-gate]').forEach((b) => { b.onclick = cycleGate; });
+document.querySelectorAll('[data-mute]').forEach((b) => { b.onclick = () => setMuted(!S.muted); });
+document.querySelectorAll('[data-ride]').forEach((b) => { b.onclick = () => { $('#ride').hidden = false; }; });
 $('#ride').onclick = () => { $('#ride').hidden = true; };
-$('#btn-hangup').onclick = () => endCall(null);
+document.querySelectorAll('[data-hangup]').forEach((b) => { b.onclick = () => endCall(null); });
+$('#btn-g-unblock').onclick = () => S.group?.resumeAudio().then(() => { $('#btn-g-unblock').hidden = true; }).catch(fail);
 $('#btn-unblock').onclick = () => remoteAudio.play().then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
 $('#btn-repair').onclick = guard(() => {
   S.everConnected = false;
@@ -414,8 +597,18 @@ $('#btn-repair').onclick = guard(() => {
 updateNet();
 document.querySelector(`input[name=mode][value=${navigator.onLine ? 'online' : 'offline'}]`).checked = true;
 updateModeHint();
-const hashRoom = new URLSearchParams(location.hash.slice(1)).get('room');
-if (hashRoom) $('#join-code').value = normaliseCode(hashRoom);
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get('room')) $('#join-code').value = normaliseCode(hash.get('room'));
+try { $('#team-code').value = normaliseCode(localStorage.getItem('bikecom-team')); } catch { /* storage blocked */ }
+if (hash.get('group')) {
+  $('#team-code').value = normaliseCode(hash.get('group'));
+  document.querySelector('input[name=mode][value=online]').checked = true;
+  document.querySelector('input[name=kind][value=group]').checked = true;
+  updateModeHint();
+}
+try { $('#group-name').value = localStorage.getItem('bikecom-name') || ''; } catch { /* storage blocked */ }
+try { const g = localStorage.getItem('bikecom-gate'); if (GATE_MODES.includes(g)) S.gateMode = g; } catch { /* storage blocked */ }
+renderGate();
 if (!window.isSecureContext) $('#mode-hint').textContent = '⚠️ Open this page over https (or localhost). Browsers block the mic on plain http.';
 if (FAKE_MIC) { $('#net').textContent += ' · test tone'; window.bikecom = S; } // debug handle in test mode
 

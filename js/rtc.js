@@ -5,16 +5,25 @@ import { CONFIG } from './config.js';
 
 export async function getMic({ fake = false } = {}) {
   if (fake) {
-    // Test mode: a quiet beeping tone instead of the microphone (for desktop testing).
+    // Test mode: a beeping tone over steady hiss instead of the microphone (for desktop testing).
+    // The hiss stands in for wind noise, so the noise filter has something to remove.
     const ctx = new AudioContext();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.frequency.value = 440;
     gain.gain.value = 0;
-    setInterval(() => { gain.gain.value = gain.gain.value ? 0 : 0.05; }, 600);
+    let tick = 0; // 0.6 s beep, then 1.8 s pause, like short phrases with gaps
+    setInterval(() => { tick = (tick + 1) % 4; gain.gain.value = tick === 0 ? 0.05 : 0; }, 600);
     const dest = ctx.createMediaStreamDestination();
     osc.connect(gain).connect(dest);
     osc.start();
+    const noise = ctx.createBufferSource();
+    noise.buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = noise.buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.01;
+    noise.loop = true;
+    noise.connect(dest);
+    noise.start();
     return dest.stream;
   }
   return navigator.mediaDevices.getUserMedia({

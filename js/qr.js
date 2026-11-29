@@ -2,8 +2,11 @@
 import qrcode from '../vendor/qrcode.mjs';
 
 export function drawQr(canvas, text) {
-  const qr = qrcode(0, 'L'); // auto size, low error-correction = most data per square
-  qr.addData(text, 'Byte');
+  // Short codes (0-9 A-Z) use the compact "alphanumeric" QR mode, with medium error correction so a
+  // bit of screen glare doesn't stop the scan. Long codes need byte mode and every square we can get.
+  const alnum = /^[0-9A-Z $%*+\-./:]+$/.test(text);
+  const qr = qrcode(0, alnum ? 'M' : 'L');
+  qr.addData(text, alnum ? 'Alphanumeric' : 'Byte');
   qr.make();
   const n = qr.getModuleCount();
   const quiet = 4;

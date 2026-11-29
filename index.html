@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0e1014">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <title>BikeCom – Rider ⇄ Pillion Intercom</title>
+  <title>BikeCom – Bike Intercom</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -23,7 +23,7 @@
 
     <!-- HOME -->
     <section id="screen-home" class="screen">
-      <p class="lead">Talk between rider and pillion. Both phones open this page.</p>
+      <p class="lead">Talk between rider and pillion, or with your whole group. Every phone opens this page.</p>
 
       <div class="field">
         <span class="label">Pairing method</span>
@@ -31,11 +31,37 @@
           <label><input type="radio" name="mode" value="online" checked> Online code</label>
           <label><input type="radio" name="mode" value="offline"> Offline QR</label>
         </div>
-        <p id="mode-hint" class="hint"></p>
       </div>
 
-      <button id="btn-host" class="big primary">I'm the Rider<small>start the intercom</small></button>
-      <button id="btn-join" class="big">I'm the Pillion<small>join the rider</small></button>
+      <div class="field" id="kind-field">
+        <span class="label">Call type</span>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="kind" value="pair" checked> Rider ⇄ Pillion</label>
+          <label><input type="radio" name="kind" value="group"> Group call</label>
+        </div>
+      </div>
+      <p id="mode-hint" class="hint"></p>
+
+      <div id="pair-actions" class="actions">
+        <button id="btn-host" class="big primary">I'm the Rider<small>start the intercom</small></button>
+        <button id="btn-join" class="big">I'm the Pillion<small>join the rider</small></button>
+      </div>
+
+      <div id="group-actions" class="actions" hidden>
+        <div class="field">
+          <span class="label">Team code: everyone in the team uses the same one</span>
+          <div class="code-row">
+            <input id="team-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
+            <button id="btn-team-new" class="small" type="button">New code</button>
+          </div>
+        </div>
+        <label class="field">
+          <span class="label">Your name (shown to the team)</span>
+          <input id="group-name" class="text-input" maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
+        </label>
+        <button id="btn-team-go" class="big primary">Connect to team<small>talk with everyone on this code</small></button>
+      </div>
+      <p class="status" data-status></p>
 
       <details class="tip">
         <summary>Tip: keep talking with no mobile signal</summary>
@@ -62,6 +88,28 @@
       <button class="link" data-cancel>Cancel</button>
     </section>
 
+    <!-- GROUP CALL -->
+    <section id="screen-group" class="screen" hidden>
+      <div class="group-code-box">
+        <span class="label">Team code: share it so others can connect</span>
+        <div id="group-code" class="code">------</div>
+      </div>
+      <p class="status" data-status></p>
+      <ul id="roster" class="roster"></ul>
+      <div id="group-msg" class="callout" hidden></div>
+      <div class="gate-row">
+        <span data-vu class="vu"></span>
+        <button class="small" data-gate>Noise filter: Normal</button>
+      </div>
+      <button id="btn-g-unblock" class="big primary" hidden>Tap to enable sound</button>
+      <div class="row">
+        <button class="big" data-mute>Mute mic</button>
+        <button class="big primary" data-ride>Ride mode</button>
+      </div>
+      <button class="big danger" data-hangup>Leave team call</button>
+      <p class="hint" data-wake-hint></p>
+    </section>
+
     <!-- OFFLINE QR (both roles) -->
     <section id="screen-qr" class="screen" hidden>
       <p id="qr-step" class="lead"></p>
@@ -70,10 +118,14 @@
         <video id="scan-video" playsinline muted></video>
         <div class="scan-frame"></div>
       </div>
+      <div id="code-actions" class="row" hidden>
+        <button id="btn-share" class="big" hidden>Send code<small>Quick Share · AirDrop</small></button>
+        <button id="btn-paste" class="big" hidden>Paste code<small>from the other phone</small></button>
+      </div>
       <button id="btn-qr-action" class="big primary" hidden></button>
       <p class="status" data-status></p>
       <details class="tip">
-        <summary>Can't scan? Use text instead</summary>
+        <summary>Type or paste the code by hand</summary>
         <textarea id="qr-text-out" readonly rows="3" placeholder="(your code appears here)"></textarea>
         <button id="btn-copy" class="small">Copy</button>
         <textarea id="qr-text-in" rows="3" placeholder="Paste the other phone's code here"></textarea>
@@ -92,23 +144,28 @@
         </div>
       </div>
       <div id="call-msg" class="callout" hidden></div>
+      <div class="gate-row">
+        <span data-vu class="vu"></span>
+        <button class="small" data-gate>Noise filter: Normal</button>
+      </div>
       <button id="btn-repair" class="big primary" hidden>Re-pair with QR</button>
       <button id="btn-unblock" class="big primary" hidden>Tap to enable sound</button>
       <div class="row">
-        <button id="btn-mute" class="big">Mute mic</button>
-        <button id="btn-ride" class="big primary">Ride mode</button>
+        <button class="big" data-mute>Mute mic</button>
+        <button class="big primary" data-ride>Ride mode</button>
       </div>
-      <button id="btn-hangup" class="big danger">Hang up</button>
-      <p class="hint" id="wake-hint"></p>
+      <button class="big danger" data-hangup>Hang up</button>
+      <p class="hint" data-wake-hint></p>
     </section>
   </main>
 
-  <!-- Ride mode: black screen to save battery while the screen stays awake -->
+  <!-- Ride mode: a dark picture while the screen stays awake (dark pixels save battery on OLED) -->
   <div id="ride" hidden>
     <div class="ride-info"><span id="ride-dot" class="dot"></span><span id="ride-text"></span></div>
     <div class="ride-exit">tap anywhere to exit ride mode</div>
   </div>
 
   <audio id="remote-audio" autoplay playsinline></audio>
+  <div id="group-audio" hidden></div>
 </body>
 </html>

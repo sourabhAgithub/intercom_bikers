@@ -26,7 +26,19 @@ h1::first-letter { color: var(--accent); }
 .pill.off { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
 
 .screen { display: flex; flex-direction: column; gap: 14px; }
-.screen[hidden] { display: none; }
+.screen[hidden], .actions[hidden], .field[hidden] { display: none; }
+.code-row { display: flex; gap: 10px; align-items: stretch; }
+.code-row .code-input { flex: 1; min-width: 0; font-size: 28px; padding: 12px; }
+.code-row button { flex: none; }
+.actions { display: flex; flex-direction: column; gap: 14px; }
+.text-input { font: inherit; width: 100%; padding: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
+
+.roster { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.roster li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.roster li + li { border-top: 1px solid var(--line); }
+.roster .dot { width: 12px; height: 12px; }
+.roster .who { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roster .st { font-size: 13px; color: var(--muted); }
 .lead { margin: 4px 0 0; color: var(--muted); }
 .label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .hint { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
@@ -47,6 +59,7 @@ button.small { padding: 8px 14px; font-size: 14px; }
 button.link { background: none; border: none; color: var(--muted); text-decoration: underline; padding: 8px; }
 button[hidden] { display: none; }
 .row { display: flex; gap: 12px; }
+.row[hidden] { display: none; }
 
 .code { font: 700 48px/1 ui-monospace, Menlo, monospace; letter-spacing: 8px; text-align: center; padding: 24px 0; background: var(--panel); border-radius: 16px; border: 1px solid var(--line); color: var(--accent); }
 .code-input { font: 700 36px/1 ui-monospace, Menlo, monospace; letter-spacing: 6px; text-align: center; text-transform: uppercase; padding: 16px; width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; }
@@ -74,10 +87,17 @@ button[hidden] { display: none; }
 @keyframes blink { 50% { opacity: .3; } }
 .callout { background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 12px; padding: 12px; font-size: 14px; }
 .callout[hidden] { display: none; }
-#btn-mute.muted { background: var(--bad); border-color: var(--bad); color: #fff; }
+.gate-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.vu { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.vu::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; transition: background .1s; }
+.vu.on { color: var(--ok); }
+.vu.on::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.vu.muted::before { background: var(--bad); }
+[data-mute].muted { background: var(--bad); border-color: var(--bad); color: #fff; }
 
-#ride { position: fixed; inset: 0; background: #000; z-index: 10; display: flex; flex-direction: column; justify-content: space-between; padding: 24px; padding-top: max(24px, env(safe-area-inset-top)); }
+#ride { position: fixed; inset: 0; z-index: 10;
+  background: linear-gradient(rgba(0,0,0,.55), transparent 22%, transparent 85%, rgba(0,0,0,.6)), url(../img/ride-bg.svg) center / cover no-repeat, #05060d; display: flex; flex-direction: column; justify-content: space-between; padding: 24px; padding-top: max(24px, env(safe-area-inset-top)); }
 #ride[hidden] { display: none; }
-.ride-info { display: flex; gap: 10px; align-items: center; color: #3a3f47; font-size: 14px; }
-.ride-info .dot { width: 10px; height: 10px; box-shadow: none; opacity: .5; }
-.ride-exit { text-align: center; color: #23272d; font-size: 13px; }
+.ride-info { display: flex; gap: 10px; align-items: center; color: rgba(255,255,255,.8); font-size: 15px; text-shadow: 0 1px 3px #000; }
+.ride-info .dot { width: 10px; height: 10px; box-shadow: none; }
+.ride-exit { text-align: center; color: rgba(255,255,255,.45); font-size: 13px; text-shadow: 0 1px 3px #000; }
