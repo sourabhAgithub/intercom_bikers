@@ -1,0 +1,56 @@
+# BikeCom – project notes for Claude
+
+Rider ⇄ pillion voice intercom as a **static website / PWA**. Two phones, each with its own Bluetooth
+headset, talk over **WebRTC audio** directly phone-to-phone. Plain HTML/CSS/ES-module JS:
+no framework, no build step, no npm dependencies at runtime. See README.md for user-facing docs.
+
+## Design decisions (already settled with the user, don't re-open without reason)
+- **Website first, not native app.** Free, cross-platform, quick. A Capacitor wrapper is the planned
+  later step if iPhone screen-off support is needed.
+- **Hotspot-first routing.** Rider turns on hotspot, pillion joins it. Audio then uses local "host"
+  ICE candidates and keeps working with no mobile signal. Internet is only needed for *pairing*.
+- **Two pairing modes:**
+  - *Online code*: 6-char room code; offer/answer swapped through the public **ntfy.sh** relay
+    (`?cache=no`, SSE subscribe). Voice never goes through it.
+  - *Offline QR*: rider shows offer QR → pillion scans, shows answer QR → rider scans. Plus a
+    copy/paste text fallback (also used for desktop testing).
+- **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
+  + base64url, prefixed `Z` (or `J` uncompressed). Offline offer ≈ 1,000 chars → fits one QR.
+- **Screen-off limits**: Android Chrome usually keeps running when locked; iOS Safari mutes the mic.
+  So we use the Screen Wake Lock API + a black "Ride mode" overlay, and re-check the link on
+  `visibilitychange`.
+- **Reconnect**: online mode → pillion sends `join` / rider sends `hello` via relay, rider always builds
+  a fresh RTCPeerConnection per `join` (new `session` id). Offline mode → "Re-pair with QR" button.
+- No TURN server by default (cost). Mobile carrier NAT may block internet-direct links; the hotspot
+  route avoids this. TURN can be added in `js/config.js`.
+
+## Files
+- `index.html`, `css/style.css`: all screens are `<section id="screen-*">` toggled by `show()`
+- `js/app.js`: state object `S`, pairing flows, reconnect (`recover`, `checkHealth`), wake lock, ride mode
+- `js/rtc.js`: `VoiceLink` (offer/answer, Opus preference, SDP trimming, `pathInfo()` route detection), `getMic`
+- `js/signal-online.js`: `OnlineSignal` over ntfy.sh, room codes
+- `js/qr.js`: draw (qrcode-generator) and scan (BarcodeDetector, falling back to jsQR)
+- `js/pack.js`: compress/encode the connection details
+- `js/config.js`: relay URL, STUN/TURN, timeouts
+- `sw.js`: offline cache, network-first with 3 s timeout. **Bump `VERSION` on every change.**
+  Don't list `index.html` in the cache: the host redirects it to `/`, so cache `./` instead.
+- `vendor/`: qrcode-generator (ES module) and jsQR (global script), both MIT
+
+## Testing
+- Local: `python3 -m http.server 8080` (also in `.claude/launch.json` as "bikecom").
+- `?fake=1` uses a beeping test tone instead of the mic, and exposes the state as `window.bikecom`.
+- Two tabs with `?fake=1` + online pairing: verified connect, audio bytes flowing, auto-reconnect
+  after killing the pillion's link, and the hang-up notice.
+- Offline QR between two desktop tabs does NOT connect in fake mode: without mic permission Chrome
+  hides host IPs as mDNS `.local` names. Real phones grant the mic, so they should expose real IPs.
+  **Still to verify on real phones.**
+- Phones need HTTPS for the mic: use the deployed site, or `cloudflared tunnel --url http://localhost:8080`.
+
+## Deployment
+- GitHub repo, auto-deployed by **Cloudflare Workers (static assets)** on push to `main`.
+- After changing files: bump `sw.js` VERSION, commit, push. Phones pick it up on next online open.
+
+## Open items
+- Real-phone tests: hotspot + online pairing, offline QR, Bluetooth headset routing, screen lock on
+  Android/iOS, wind noise.
+- Possible next steps: TURN fallback, a voice level meter, Capacitor wrapper for iOS background audio.
