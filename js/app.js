@@ -10,6 +10,7 @@ import { VoiceGate, GATE_MODES, GATE_LABEL } from './voicegate.js';
 import { MusicQueue } from './musicqueue.js';
 import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } from './turn.js';
 import { MusicSink } from './musicsync.js';
+import { FloatCard } from './float.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -24,6 +25,8 @@ const S = {
   gate: null,        // VoiceGate
   gateMode: 'normal',
   speaking: null,    // true/false from the gate, null when the filter is off
+  remoteSpeaking: false, // the other phone(s) are talking (from the gate)
+  route: null,       // 'local' | 'internet' | 'relay' (rider ⇄ pillion, once connected)
   queue: null,       // MusicQueue: the shared music queue for this call
   relayError: null,  // group: the relay refused a message (e.g. daily limit), shown on the call screen
   failCount: 0,      // rider ⇄ pillion: link attempts that failed since the last success
@@ -97,11 +100,13 @@ async function ensureMic() {
     S.raw = await getMic({ fake: FAKE_MIC });
     S.gate = await VoiceGate.create(S.raw, S.gateMode).catch((e) => { console.warn('Noise filter unavailable', e); return null; });
     S.gate?.addEventListener('speaking', (e) => { S.speaking = e.detail; renderGate(); renderGroup(); });
+    S.gate?.addEventListener('remote', (e) => { S.remoteSpeaking = !!e.detail; }); // for the floating card
     S.stream = S.gate?.stream || S.raw;
     renderGate();
   }
   setMuted(S.muted);
   startMediaButtons(); // keep headset / Bluetooth remote buttons working during the call
+  if (FLOAT) floatCard.prepare(); // silent status video, ready to float
 }
 
 /* ---------------- noise filter (voice gate) ---------------- */
@@ -160,6 +165,7 @@ function releaseWake() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
+  if (floatCard?.floating) floatCard.close(); // back in the app: no need for the floating window
   if (S.wantWake) requestWake();   // wake lock is dropped whenever the page is hidden
   S.gate?.resume();                // audio processing may have been suspended
   checkHealth();                   // the page may have been paused: re-check the link
@@ -246,6 +252,7 @@ async function updatePath() {
   if (!S.link || S.link.state !== 'connected') return;
   const info = await S.link.pathInfo().catch(() => null);
   if (!info) return;
+  S.route = info.route;
   const text = ROUTE_LABEL[info.route] + (info.rttMs != null ? ` · ${info.rttMs} ms` : '');
   $('#call-path').textContent = text;
 }
@@ -804,12 +811,78 @@ function updateMediaSession() {
     }
     ms.playbackState = now && !st.paused ? 'playing' : 'paused';
     for (const a of ['play', 'pause', 'nexttrack', 'previoustrack']) set(a, () => mediaAction(a));
+    // Floating window: mute and hang-up buttons, and auto-float when the user leaves the page.
+    set('togglemicrophone', () => setMuted(!S.muted));
+    set('hangup', () => endCall(null));
+    if (FLOAT) set('enterpictureinpicture', () => { floatCard.open().catch((e) => console.warn('Float failed', e)); });
+    setMicActive();
   } else {
     ms.metadata = null;
     ms.playbackState = 'none';
-    for (const a of ['play', 'pause', 'nexttrack', 'previoustrack']) set(a, null);
+    for (const a of ['play', 'pause', 'nexttrack', 'previoustrack', 'togglemicrophone', 'hangup', 'enterpictureinpicture']) set(a, null);
   }
 }
+
+function setMicActive() {
+  try { navigator.mediaSession?.setMicrophoneActive?.(!S.muted); } catch { /* unsupported */ }
+}
+
+/* ---------------- floating window (Picture-in-Picture) ---------------- */
+// A status card that floats over other apps (Maps…). See js/float.js. Its buttons are the Media
+// Session actions above: music play/pause/next/previous, plus mic mute and hang up.
+
+function floatInfo() {
+  const info = { muted: S.muted };
+  const g = S.group;
+  if (g) {
+    const total = g.roster().length;
+    const ok = g.connectedCount;
+    if (!total) Object.assign(info, { state: 'Waiting for riders', level: 'warn' });
+    else if (ok === total) Object.assign(info, { state: 'Connected', level: 'ok' });
+    else if (ok) Object.assign(info, { state: 'Reconnecting', level: 'warn' });
+    else Object.assign(info, { state: 'Signal lost', level: 'bad' });
+    info.route = 'Team call';
+    if (total) info.team = `${ok} of ${total} connected`;
+  } else {
+    const st = S.link?.state;
+    if (st === 'connected') Object.assign(info, { state: 'Connected', level: 'ok' });
+    else if (st === 'disconnected') Object.assign(info, { state: 'Signal lost', level: 'bad' });
+    else Object.assign(info, { state: S.everConnected ? 'Reconnecting' : 'Connecting', level: 'warn' });
+    info.route = { local: 'Local Wi-Fi', internet: 'Internet', relay: 'Relay' }[S.route] || '';
+  }
+  const other = g ? 'Others' : S.role === 'rider' ? 'Pillion' : 'Rider';
+  const me = !!S.speaking && !S.muted;
+  const them = S.remoteSpeaking;
+  info.talkOn = me || them;
+  info.talk = me && them ? `You + ${other.toLowerCase()} talking` : me ? 'You are talking' : them ? `${other} talking` : 'Quiet';
+  const now = S.queue?.state?.now;
+  info.song = now ? { title: now.title, paused: !!S.queue.state.paused } : null;
+  return info;
+}
+
+const FLOAT = FloatCard.supported;
+const floatCard = FLOAT ? new FloatCard($('#float-video'), floatInfo) : null;
+function renderFloatButtons() {
+  all('[data-float]', (b) => {
+    b.hidden = !FLOAT;
+    const on = !!floatCard?.floating;
+    b.classList.toggle('on', on);
+    b.textContent = on ? 'Close float' : 'Float';
+  });
+}
+if (FLOAT) {
+  floatCard.addEventListener('change', renderFloatButtons);
+  // Floating window closed: check the link, the same as when the page becomes visible again.
+  floatCard.addEventListener('close', () => { checkHealth(); updatePath(); });
+}
+all('[data-float]', (b) => {
+  b.onclick = (e) => {
+    e.stopPropagation(); // in Ride mode, don't also exit Ride mode
+    if (floatCard.floating) floatCard.close();
+    else floatCard.open().catch(fail);
+  };
+});
+renderFloatButtons();
 
 // Remotes that pair as a keyboard send media keys instead.
 const MEDIA_KEYS = { MediaPlayPause: 'playpause', MediaPlay: 'play', MediaPause: 'pause', MediaTrackNext: 'nexttrack', MediaTrackPrevious: 'previoustrack' };
@@ -1026,6 +1099,7 @@ function endCall(reason) {
   stopScan();
   S.queue?.close(); S.queue = null;
   clearTimeout(S.btTest); S.btTest = null; btStatus('');
+  floatCard?.stop();
   stopMediaButtons();
   musicSink.close();
   S.group?.leave(); S.group = null;
@@ -1036,7 +1110,7 @@ function endCall(reason) {
   S.signal?.close(); S.signal = null;
   S.raw?.getTracks().forEach((t) => t.stop()); S.raw = null;
   S.gate?.close(); S.gate = null;
-  S.stream = null; S.speaking = null;
+  S.stream = null; S.speaking = null; S.remoteSpeaking = false; S.route = null;
   remoteAudio.srcObject = null;
   S.everConnected = false; S.session = null;
   setMuted(false);
@@ -1112,6 +1186,7 @@ function setMuted(muted) {
   });
   renderGate();
   renderGroup();
+  setMicActive();
 }
 document.querySelectorAll('[data-gate]').forEach((b) => { b.onclick = cycleGate; });
 document.querySelectorAll('[data-mute]').forEach((b) => { b.onclick = () => setMuted(!S.muted); });
@@ -1152,7 +1227,7 @@ try { const g = localStorage.getItem('bikecom-gate'); if (GATE_MODES.includes(g)
 renderGate();
 renderMusic();
 if (!window.isSecureContext) $('#mode-hint').textContent = '⚠️ Open this page over https (or localhost). Browsers block the mic on plain http.';
-if (FAKE_MIC) { $('#net').textContent += ' · test tone'; window.bikecom = S; } // debug handle in test mode
+if (FAKE_MIC) { $('#net').textContent += ' · test tone'; window.bikecom = S; window.bikecomFloat = floatCard; } // debug handles in test mode
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW failed', e));

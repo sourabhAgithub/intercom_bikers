@@ -198,6 +198,7 @@
       </div>
       <div class="row">
         <button class="big" data-mute>Mute mic</button>
+        <button class="big" data-float hidden title="Keep the call visible over other apps (e.g. Maps)">Float</button>
         <button class="big primary" data-ride>Ride mode</button>
       </div>
       <button class="big danger" data-hangup>Leave team call</button>
@@ -305,6 +306,7 @@
       </div>
       <div class="row">
         <button class="big" data-mute>Mute mic</button>
+        <button class="big" data-float hidden title="Keep the call visible over other apps (e.g. Maps)">Float</button>
         <button class="big primary" data-ride>Ride mode</button>
       </div>
       <button class="big danger" data-hangup>Hang up</button>
@@ -314,7 +316,8 @@
 
   <!-- Ride mode: a dark picture while the screen stays awake (dark pixels save battery on OLED) -->
   <div id="ride" hidden>
-    <div class="ride-info"><span id="ride-dot" class="dot"></span><span id="ride-text"></span></div>
+    <div class="ride-info"><span id="ride-dot" class="dot"></span><span id="ride-text"></span>
+      <button class="ride-float" data-float hidden>Float</button></div>
     <div id="ride-music" class="ride-music" hidden>
       <div class="ride-song" id="ride-song"></div>
       <div class="ride-buttons">
@@ -327,6 +330,8 @@
     <div class="ride-exit">tap anywhere to exit ride mode</div>
   </div>
 
+  <!-- Floating window: a silent video of the status card (js/float.js). Not display:none, or Safari won't float it. -->
+  <video id="float-video" class="float-video" muted playsinline aria-hidden="true"></video>
   <audio id="remote-audio" autoplay playsinline></audio>
   <audio id="music-audio" autoplay playsinline></audio>
   <input type="file" id="music-files" accept="audio/*" multiple hidden>

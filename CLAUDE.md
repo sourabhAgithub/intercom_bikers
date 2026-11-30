@@ -22,6 +22,14 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
   `visibilitychange`.
 - **Reconnect**: online mode → pillion sends `join` / rider sends `hello` via relay, rider always builds
   a fresh RTCPeerConnection per `join` (new `session` id). Offline mode → "Re-pair with QR" button.
+- **Floating window (PiP)**: `js/float.js` draws a status card on a canvas (2 fps), `captureStream` →
+  hidden muted `<video id="float-video">` (1px off-screen, *not* `display:none`, or Safari won't float it) →
+  `requestPictureInPicture()` / iOS `webkitSetPresentationMode`. Buttons via Media Session in
+  `updateMediaSession()`: the existing music actions plus `togglemicrophone`, `hangup`,
+  `enterpictureinpicture` (auto-float), all in try/catch; `setMicrophoneActive()` follows `S.muted`.
+  The loop runs only while floating; closing the float or returning to the page stops it and runs
+  `checkHealth()`. Float buttons (`[data-float]`) appear only if `FloatCard.supported`.
+  No Document PiP (desktop Chrome only).
 - No TURN server by default (cost). Mobile carrier NAT may block internet-direct links; the hotspot
   route avoids this. TURN can be added in `js/config.js`.
 
@@ -32,6 +40,7 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - `js/signal-online.js`: `OnlineSignal` over ntfy.sh, room codes
 - `js/qr.js`: draw (qrcode-generator) and scan (BarcodeDetector, falling back to jsQR)
 - `js/pack.js`: compress/encode the connection details
+- `js/float.js`: `FloatCard`, the Picture-in-Picture status card (data from `floatInfo()` in app.js)
 - `js/config.js`: relay URL, STUN/TURN, timeouts
 - `sw.js`: offline cache, network-first with 3 s timeout. **Bump `VERSION` on every change.**
   Don't list `index.html` in the cache: the host redirects it to `/`, so cache `./` instead.
@@ -39,7 +48,8 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 
 ## Testing
 - Local: `python3 -m http.server 8080` (also in `.claude/launch.json` as "bikecom").
-- `?fake=1` uses a beeping test tone instead of the mic, and exposes the state as `window.bikecom`.
+- `?fake=1` uses a beeping test tone instead of the mic, and exposes the state as `window.bikecom`
+  (and the float card as `window.bikecomFloat`).
 - Two tabs with `?fake=1` + online pairing: verified connect, audio bytes flowing, auto-reconnect
   after killing the pillion's link, and the hang-up notice.
 - Offline QR between two desktop tabs does NOT connect in fake mode: without mic permission Chrome
@@ -52,6 +62,7 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - After changing files: bump `sw.js` VERSION, commit, push. Phones pick it up on next online open.
 
 ## Open items
-- Real-phone tests: hotspot + online pairing, offline QR, Bluetooth headset routing, screen lock on
+- Real-phone tests: floating window on Android/iPhone (auto-float, mic while floating, mute/hang-up buttons),
+  hotspot + online pairing, offline QR, Bluetooth headset routing, screen lock on
   Android/iOS, wind noise.
 - Possible next steps: TURN fallback, a voice level meter, Capacitor wrapper for iOS background audio.

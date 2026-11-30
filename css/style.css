@@ -179,3 +179,11 @@ button[hidden] { display: none; }
 .guide { margin: 8px 0 0; }
 .guide dt { color: var(--text); font-weight: 600; margin-top: 10px; }
 .guide dd { margin: 2px 0 0; }
+
+/* floating window (Picture-in-Picture) */
+.row > button.big { min-width: 0; }
+[data-float].on { border-color: var(--accent); color: var(--accent); }
+.float-video { position: fixed; left: -10px; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.ride-float { margin-left: auto; padding: 8px 16px; font-size: 15px; border-radius: 99px; background: rgba(14,16,20,.72);
+  color: #fff; border: 1px solid rgba(255,255,255,.35); text-shadow: none; }
+.ride-float[hidden] { display: none; }

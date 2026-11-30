@@ -95,6 +95,26 @@ never uses mobile signal. "Internet (direct)" means it will drop where there's n
 
 For true screen-off on iPhone, this same code can later be wrapped as an app with Capacitor.
 
+## Floating window (Picture-in-Picture)
+
+Tap **Float** on the call screen (or in Ride mode) to keep a small live card on screen while you use
+another app, e.g. Maps. The card shows the link state (Connected / Reconnecting / Signal lost), the route
+(Local Wi-Fi / Internet / Relay), who is talking and whether your mic is muted, the team count in group
+calls, and the shared song with ▶/⏸. The floating window's buttons control the music as usual
+(play/pause, next, previous) and, where the browser offers them, **mute mic** and **hang up**.
+Where the browser allows it, the card floats by itself when you leave the page (newer Chrome). Coming back
+to BikeCom closes it and re-checks the link. The Float button only appears on browsers that can float a
+video.
+
+How it works: the card is drawn on a canvas twice a second, turned into a silent video, and that video is
+floated (`js/float.js`). It never touches the call or music audio.
+
+Platform limits:
+- **Android Chrome:** works well; the mic usually keeps working while floating.
+- **iPhone:** the card can float, but iOS mutes the mic when you leave the page, so your voice likely
+  stops while floating. A native wrapper (Capacitor) is the real fix; **Ride mode** stays the reliable option.
+- A fully custom floating window (Document Picture-in-Picture) is desktop Chrome only, so it isn't used.
+
 ## Run it locally (desktop testing)
 
 ```bash
@@ -123,6 +143,7 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `js/music.js`: plays this phone's songs and streams them to the call
 - `js/musicsync.js`: plays music from other phones in sync, per-phone mute
 - `js/voicegate.js`, `js/voicegate-worklet.js`: noise filter (sends sound only while you speak)
+- `js/float.js`: floating window (status card as a silent Picture-in-Picture video)
 - `img/ride-bg.svg`: Ride mode background
 - `js/qr.js`, `js/pack.js`: QR draw/scan and compression of the connection details
 - `js/compact.js`: short offline codes (keeps only what a hotspot call needs)
