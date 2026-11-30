@@ -38,6 +38,36 @@ export class FloatCard extends EventTarget {
     });
     // If the floating window's own pause button stops the video, start it again so frames keep coming.
     video.addEventListener('pause', () => { if (this.floating) video.play().catch(() => {}); });
+
+    // Android Chrome doesn't always fire "leavepictureinpicture" when the user expands the floating
+    // window back to the full app (and the page counts as visible the whole time). So also re-check
+    // on other signals, and treat "the page is big again" or "the user touched the page" as back in the app.
+    const sync = () => this.sync();
+    for (const ev of ['resize', 'focus', 'pageshow']) window.addEventListener(ev, sync);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('resize', () => this.checkExpanded());
+    document.addEventListener('pointerdown', (e) => {
+      // On a phone the page can't be touched while it floats, so a touch means the app is full size again.
+      if (this.floating && e.pointerType === 'touch' && !e.target.closest?.('[data-float]')) this.close();
+    }, true);
+  }
+
+  // Is the browser actually showing our floating window?
+  isOpen() {
+    return document.pictureInPictureElement === this.video || this.video.webkitPresentationMode === 'picture-in-picture';
+  }
+
+  // Our "floating" flag says yes but the browser says no: it closed without telling us.
+  sync() {
+    if (this.floating && !this.isOpen()) this.left();
+  }
+
+  // Android floats the whole page: it shrinks to the small window, then grows back when expanded.
+  checkExpanded() {
+    if (!this.floating || !this.startSize) return;
+    const w = window.innerWidth, h = window.innerHeight;
+    if (w < this.startSize.w * 0.6 || h < this.startSize.h * 0.6) this.shrunk = true;
+    else if (this.shrunk && w >= this.startSize.w * 0.9 && h >= this.startSize.h * 0.8) this.close();
   }
 
   // At call start: get the silent video playing, so the float (and auto-float) can open instantly.
@@ -62,17 +92,23 @@ export class FloatCard extends EventTarget {
     if (!this.video.srcObject) this.prepare(); // don't await: keep the tap's permission to open
     this.draw();
     this.video.play().catch(() => {});
+    this.startSize = { w: window.innerWidth, h: window.innerHeight };
+    this.shrunk = false;
     if (document.pictureInPictureEnabled && this.video.requestPictureInPicture) {
       await this.video.requestPictureInPicture();
     } else {
       this.video.webkitSetPresentationMode('picture-in-picture');
     }
+    // The browser may think it's still floating from last time and then fires no "enter" event.
+    if (this.isOpen()) this.entered();
   }
 
+  // Close the floating window. Our state is reset straight away, so the Float button always responds,
+  // even when the browser never reports that the window went away.
   close() {
     if (document.pictureInPictureElement === this.video) document.exitPictureInPicture().catch(() => {});
     else if (this.video.webkitPresentationMode === 'picture-in-picture') this.video.webkitSetPresentationMode('inline');
-    else this.left();
+    this.left();
   }
 
   // Call ended: close and release the video.
@@ -88,7 +124,10 @@ export class FloatCard extends EventTarget {
     this.floating = true;
     this.draw();
     clearInterval(this.timer);
-    this.timer = setInterval(() => this.draw(), 1000 / FPS);
+    this.timer = setInterval(() => {
+      if (!this.isOpen()) return this.left(); // closed without an event: stop and reset the button
+      this.draw();
+    }, 1000 / FPS);
     this.dispatchEvent(new Event('change'));
   }
 
