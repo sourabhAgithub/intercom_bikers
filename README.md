@@ -22,9 +22,10 @@ Every connecting screen shows **numbered steps** (what to do now on this phone a
 the browser drops it, BikeCom rejoins the same call by itself (within 10 minutes; up to 12 h it asks first).
 Group members keep the same id, so they don't show up twice.
 
-**Login (paused):** `js/auth.js` has email/password accounts through Firebase Authentication's free plan
-(REST API, no SDK) plus Guest. It's switched off with `accountsOn: false` in `js/config.js`; turning it on also
-needs `firebaseApiKey`.
+**Login or Guest:** the first visit shows a Welcome screen: **Log in / Create account** (email + password, via
+Firebase Authentication's free Spark plan, project `bikecom-e9c61`, REST API, no SDK) or **Continue as guest**.
+The 👤 button at the top (home screen) opens the account screen: change your name, log out. Someone opening a
+shared WhatsApp link goes straight to Join, no login needed. To switch login off: `accountsOn: false` in `js/config.js`.
 
 **Group call (online only):** under *Online code*, pick **Group call**.
 - One rider taps **Host a team call**. The call screen shows the 6-letter team code, an **invite QR** and a
@@ -158,7 +159,7 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `img/ride-bg.svg`: Ride mode background
 - `js/qr.js`, `js/pack.js`: QR draw/scan and compression of the connection details
 - `js/compact.js`: short offline codes (keeps only what a hotspot call needs)
-- `js/auth.js`: accounts (Firebase email/password over REST) and Guest; paused via `accountsOn`
+- `js/auth.js`: accounts (Firebase email/password over REST) and Guest; switch: `accountsOn`
 - `js/config.js`: relay URL, STUN/TURN servers, timeouts, accounts switch, rejoin timing
 - `sw.js`: offline cache (bump `VERSION` after editing files)
 - `vendor/`: `qrcode-generator` and `jsQR` (MIT)

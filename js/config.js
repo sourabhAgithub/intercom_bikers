@@ -4,14 +4,14 @@ export const CONFIG = {
   // Voice never goes through it. You can self-host ntfy and point this at your own server.
   ntfyBase: 'https://ntfy.sh',
 
-  // Login / Guest screen. Paused for now (false): the app opens straight on the home screen.
+  // Login / Guest screen on first visit, and the 👤 button. false = the app opens straight on the home screen.
   // Set to true to show the welcome screen (Log in / Continue as guest) and the 👤 button.
-  accountsOn: false,
+  accountsOn: true,
 
   // Accounts (optional): the "Web API key" of your free Firebase project
   // (Firebase console → ⚙ Project settings → General → Web API key), with Email/Password sign-in
   // switched on. Leave empty to offer Guest only. This key is meant to be public.
-  firebaseApiKey: '',
+  firebaseApiKey: 'AIzaSyC2_913fLvAwxlJXY5pwUN1QrRBCC8PdMM',
 
   // After a reload the app rejoins the same call by itself if it was in it this recently;
   // older calls (up to resumeAskMs) get a "Rejoin?" button instead.

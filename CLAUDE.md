@@ -24,8 +24,9 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
   "Rejoin" screen; offline → "Re-pair with QR". Group members reuse their id (`GroupCall` `id` option).
 - **Step guidance**: `setSteps(key, n)` fills `[data-steps]` on the current screen from `STEPS`;
   `stuckHint(text, ms)` shows a `[data-stuck]` callout if nothing happens (cleared by `show()`).
-- **Login is paused** (`CONFIG.accountsOn = false`): `js/auth.js` (Firebase Auth REST, email/password + Guest,
-  user in localStorage `bikecom-user`), welcome/account screens. User wants it later, free tier only.
+- **Login on** (`CONFIG.accountsOn = true`): `js/auth.js` (Firebase Auth REST, email/password + Guest,
+  user in localStorage `bikecom-user`), welcome/account screens. Firebase project `bikecom-e9c61`, Spark (free)
+  plan only, no Analytics. Links (`#room`, `#group`, `#o`) skip the welcome screen. A deleted account → welcome.
 - **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
   + base64url, prefixed `Z` (or `J` uncompressed). Offline offer ≈ 1,000 chars → fits one QR.
 - **Screen-off limits**: Android Chrome usually keeps running when locked; iOS Safari mutes the mic.
@@ -52,7 +53,7 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - `js/qr.js`: draw (qrcode-generator) and scan (BarcodeDetector, falling back to jsQR)
 - `js/pack.js`: compress/encode the connection details
 - `js/float.js`: `FloatCard`, the Picture-in-Picture status card (data from `floatInfo()` in app.js)
-- `js/auth.js`: Firebase Auth over REST (paused)
+- `js/auth.js`: Firebase Auth over REST (email/password + Guest)
 - `js/config.js`: relay URL, STUN/TURN, timeouts, `accountsOn`, `firebaseApiKey`, rejoin timing
 - `sw.js`: offline cache, network-first with 3 s timeout. **Bump `VERSION` on every change.**
   Don't list `index.html` in the cache: the host redirects it to `/`, so cache `./` instead.
@@ -77,5 +78,4 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - Real-phone tests: floating window on Android/iPhone (auto-float, mic while floating, mute/hang-up buttons),
   hotspot + online pairing, offline QR, Bluetooth headset routing, screen lock on
   Android/iOS, wind noise.
-- Turn login back on: Firebase project + `firebaseApiKey` + `accountsOn: true` (not tested against a real project).
 - Possible next steps: TURN fallback, a voice level meter, Capacitor wrapper for iOS background audio.

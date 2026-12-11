@@ -1557,7 +1557,8 @@ renderUser();
     if (!currentUser() && CONFIG.accountsOn) showWelcome(); // login paused while accountsOn is false
   }
 }
-if (CONFIG.accountsOn) refreshAccount().then(renderUser).catch(() => {});
+// Account deleted or disabled elsewhere: back to the welcome screen (only if nothing else is going on).
+if (CONFIG.accountsOn) refreshAccount().then((u) => { renderUser(); if (!u && current === 'home') showWelcome(); }).catch(() => {});
 try { const g = localStorage.getItem('bikecom-gate'); if (GATE_MODES.includes(g)) S.gateMode = g; } catch { /* storage blocked */ }
 renderGate();
 renderMusic();
