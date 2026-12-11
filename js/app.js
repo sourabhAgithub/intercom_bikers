@@ -1430,7 +1430,7 @@ function setNameEverywhere(name) {
 }
 function renderUser() {
   const u = currentUser();
-  $('#user-btn').textContent = !u ? '' : u.type === 'account' ? '👤 ' + (u.name || u.email) : '👤 Guest';
+  $('#user-btn').textContent = !u ? '' : u.type === 'account' ? '👤 ' + (u.name || u.email) : '👤 ' + (u.name ? u.name + ' (guest)' : 'Guest');
   $('#user-btn').hidden = current !== 'home' || !u || !CONFIG.accountsOn;
   if (u?.type === 'account' && u.name) setNameEverywhere(u.name);
 }
@@ -1534,10 +1534,12 @@ $('#user-btn').onclick = () => {
 };
 $('#btn-acct-save').onclick = guard(async () => {
   const name = $('#acct-name').value.trim().slice(0, 20);
-  await rename(name);
+  if (!name) return setStatus('Type a name first.');
+  $('#btn-acct-save').disabled = true;
+  try { await rename(name); } finally { $('#btn-acct-save').disabled = false; }
   setNameEverywhere(name);
-  renderUser();
-  setStatus('Saved.');
+  goHome();
+  $('#mode-hint').textContent = `Name saved: others will see you as ${name}.`;
 });
 $('#btn-acct-login').onclick = () => { signOut(); showWelcome(); };
 $('#btn-logout').onclick = () => {
