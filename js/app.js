@@ -1489,10 +1489,21 @@ async function onGoogleCredential(credential) {
   setStatus('Logging in with Google…');
   const user = await signInWithGoogle(credential);
   setStatus('');
+  afterLogin(user);
+}
+
+// Signed in: pick up a picture saved in the account (another phone); if there's none yet, open the picker.
+async function afterLogin(user) {
   setNameEverywhere(user.name);
-  goHome();
-  $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`
-    + (user.avatar ? '' : ' Tap your name at the top to choose a picture.');
+  user = (await refreshAccount().catch(() => null)) || user;
+  if (user.avatar) {
+    goHome();
+    $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`;
+    return;
+  }
+  openAccount();
+  $('#acct-who').textContent = `Welcome, ${user.name}! Choose your avatar. Others see it in group calls.`;
+  $('#btn-acct-back').textContent = 'Skip for now';
 }
 
 function showWelcome() {
@@ -1515,11 +1526,7 @@ $('#auth-form').addEventListener('submit', (e) => {
       const user = authMode() === 'signup' ? await signUp($('#auth-name').value, email, pass) : await signIn(email, pass);
       $('#auth-pass').value = '';
       setStatus('');
-      setNameEverywhere(user.name);
-      goHome();
-      $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`
-        + (user.avatar ? '' : ' Tap your name at the top to choose a picture.');
-      refreshAccount().then(renderUser).catch(() => {});
+      afterLogin(user);
     } finally { $('#btn-auth').disabled = false; }
   })();
 });
@@ -1533,16 +1540,18 @@ $('#btn-guest').onclick = () => {
   continueAsGuest(name);
   goHome();
 };
-$('#user-btn').onclick = () => {
+$('#user-btn').onclick = () => openAccount();
+function openAccount() {
   const u = currentUser();
   if (!u) return showWelcome();
   show('account');
+  $('#btn-acct-back').textContent = 'Back';
   $('#acct-who').textContent = u.type === 'account' ? `Logged in as ${u.email}` : 'You are using BikeCom as a guest.';
   try { $('#acct-name').value = u.name || localStorage.getItem('bikecom-name') || ''; } catch { $('#acct-name').value = u.name || ''; }
   renderAvatarGrid(u.avatar);
   $('#btn-acct-login').hidden = u.type === 'account' || !accountsEnabled();
   $('#btn-logout').hidden = u.type !== 'account';
-};
+}
 // Picture picker: "no picture" plus every avatar; the chosen one is outlined.
 let pickedAvatar = null;
 function renderAvatarGrid(selected) {
