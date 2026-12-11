@@ -187,3 +187,28 @@ button[hidden] { display: none; }
 .ride-float { margin-left: auto; padding: 8px 16px; font-size: 15px; border-radius: 99px; background: rgba(14,16,20,.72);
   color: #fff; border: 1px solid rgba(255,255,255,.35); text-shadow: none; }
 .ride-float[hidden] { display: none; }
+
+/* accounts, rejoin, step-by-step guidance */
+.top-right { display: flex; gap: 8px; align-items: center; }
+.pill.user { background: none; cursor: pointer; color: var(--text); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill.user[hidden] { display: none; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.card .text-input { background: var(--bg); }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.label.center { text-align: center; margin-bottom: -6px; }
+.code.small-code { font-size: 34px; padding: 14px 0; }
+.steps { list-style: none; margin: 0; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+  display: flex; flex-direction: column; gap: 10px; counter-reset: step; }
+.steps:empty { display: none; }
+.steps li { display: grid; grid-template-columns: 26px 1fr; gap: 2px 10px; color: var(--muted); counter-increment: step; }
+.steps li::before { content: counter(step); grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 13px; font-weight: 700; border: 1px solid var(--line); color: var(--muted); }
+.steps li b { font-weight: 600; font-size: 15px; }
+.steps li span { font-size: 13px; }
+.steps li.now { color: var(--text); }
+.steps li.now::before { background: var(--accent); border-color: var(--accent); color: #1a1200; }
+.steps li.now b::after { content: "  ← now"; color: var(--accent); font-size: 12px; font-weight: 600; }
+.steps li.done::before { content: "✓"; background: color-mix(in srgb, var(--ok) 20%, transparent); border-color: var(--ok); color: var(--ok); }
+.steps li.done b { text-decoration: line-through; text-decoration-color: var(--line); }
+.steps li:not(.now) span { display: none; }

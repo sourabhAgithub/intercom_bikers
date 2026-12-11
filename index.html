@@ -18,8 +18,76 @@
   <main id="app">
     <header class="top">
       <h1><a href="./" id="home-link" class="brand" aria-label="BikeCom home">BikeCom</a></h1>
-      <span id="net" class="pill">checking…</span>
+      <div class="top-right">
+        <button id="user-btn" class="pill user" type="button" hidden></button>
+        <span id="net" class="pill">checking…</span>
+      </div>
     </header>
+
+    <!-- WELCOME: log in or continue as guest -->
+    <section id="screen-welcome" class="screen" hidden>
+      <p class="lead">Welcome to BikeCom. Log in to keep your name and settings, or ride as a guest.</p>
+      <form id="auth-form" class="card" novalidate>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="authmode" value="login" checked> Log in</label>
+          <label><input type="radio" name="authmode" value="signup"> Create account</label>
+        </div>
+        <label class="field" data-signup-only hidden>
+          <span class="label">Your name (shown to others)</span>
+          <input id="auth-name" class="text-input" maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
+        </label>
+        <label class="field">
+          <span class="label">Email</span>
+          <input id="auth-email" class="text-input" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com">
+        </label>
+        <label class="field">
+          <span class="label">Password</span>
+          <input id="auth-pass" class="text-input" type="password" autocomplete="current-password" placeholder="at least 6 characters">
+        </label>
+        <button id="btn-auth" class="big primary" type="submit">Log in</button>
+        <button id="btn-forgot" class="link" type="button">Forgot password?</button>
+      </form>
+      <p id="auth-off" class="hint center" hidden>Online accounts aren't switched on for this site yet. Continue as guest; everything else works.</p>
+      <div class="or"><span>or</span></div>
+      <button id="btn-guest" class="big">Continue as guest<small>no account; your call is still remembered on this phone</small></button>
+      <p class="status" data-status></p>
+      <details class="tip">
+        <summary>Guest or account: what's the difference?</summary>
+        <p><b>Both</b> rejoin the same call by themselves if the page reloads.</p>
+        <p><b>Account</b>: your name goes with you to any phone or browser you log in on. Needs internet once to log in;
+          after that it works offline too. Free, and only your email and name are stored (by Google Firebase).</p>
+        <p><b>Guest</b>: nothing leaves this phone. You can log in later from the 👤 button at the top.</p>
+      </details>
+    </section>
+
+    <!-- ACCOUNT -->
+    <section id="screen-account" class="screen" hidden>
+      <p id="acct-who" class="lead"></p>
+      <label class="field">
+        <span class="label">Your name (shown to others)</span>
+        <input id="acct-name" class="text-input" data-name maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
+      </label>
+      <button id="btn-acct-save" class="big">Save name</button>
+      <button id="btn-acct-login" class="big primary" hidden>Log in or create an account</button>
+      <button id="btn-logout" class="big danger">Log out</button>
+      <p class="status" data-status></p>
+      <button class="link" id="btn-acct-back">Back</button>
+    </section>
+
+    <!-- REJOIN after a reload -->
+    <section id="screen-resume" class="screen" hidden>
+      <p class="lead">You were in a call when this page closed.</p>
+      <div class="call-status">
+        <div class="dot warn"></div>
+        <div>
+          <div id="resume-what" class="call-state"></div>
+          <div id="resume-when" class="call-path"></div>
+        </div>
+      </div>
+      <button id="btn-resume" class="big primary">Rejoin this call</button>
+      <button id="btn-resume-no" class="big">Start a new call</button>
+      <p class="status" data-status></p>
+    </section>
 
     <!-- HOME -->
     <section id="screen-home" class="screen">
@@ -49,8 +117,10 @@
           <dd>Easiest. Both phones need internet only to <i>connect</i>. The rider gets a 6-letter code and a QR;
             the pillion types the code or scans the QR. Voice then goes straight between the phones.</dd>
           <dt>Offline (no internet)</dt>
-          <dd>For places with no signal. The pillion's phone joins the <b>rider's hotspot</b> first (the app shows you
-            how), then the phones swap codes by QR scan or Quick Share/AirDrop. No internet at all is used.</dd>
+          <dd>For places with poor or no signal. The pillion's phone joins the <b>rider's hotspot</b> first (the app shows you
+            how). If the rider's phone still has a bit of signal, the pillion just types the rider's 6-character code
+            (or taps the WhatsApp link). With no signal at all, the phones swap QR codes instead. Either way, the voice
+            then runs over the hotspot and needs no internet.</dd>
           <dt>Rider ⇄ Pillion</dt>
           <dd>Two people on one bike.</dd>
           <dt>Group call</dt>
@@ -103,33 +173,45 @@
 
     <!-- ONLINE: HOST -->
     <section id="screen-host-online" class="screen" hidden>
-      <p class="lead">Pillion: type this code, or scan the QR</p>
+      <ol class="steps" data-steps></ol>
+      <span class="label center">Your code for the pillion</span>
       <div id="room-code" class="code">------</div>
-      <div class="invite-qr pair-qr"><canvas id="room-qr"></canvas></div>
-      <button id="btn-room-share" class="big">Send link<small>WhatsApp, SMS, Quick Share…</small></button>
-      <p class="hint center">The pillion can scan with their camera app, or in BikeCom: <b>I'm the Pillion → Scan</b>.</p>
+      <button id="btn-room-wa" class="big primary">Send on WhatsApp<small>the pillion taps the link and joins</small></button>
+      <details class="invite" open>
+        <summary>Or let the pillion scan a QR</summary>
+        <div class="invite-body">
+          <div class="invite-qr pair-qr"><canvas id="room-qr"></canvas></div>
+          <p class="hint">Scan with the phone's camera app, or in BikeCom: <b>I'm the Pillion → Scan the rider's QR</b>.</p>
+        </div>
+      </details>
+      <button id="btn-room-share" class="small">More ways to send (SMS, Quick Share, copy link)</button>
       <p class="status" data-status>Waiting for pillion…</p>
+      <p class="callout" data-stuck hidden></p>
+      <button id="btn-host-qr" class="big">No signal? Pair by offline QR<small>the pillion must be on your hotspot</small></button>
       <button class="link" data-cancel>Cancel</button>
     </section>
 
     <!-- ONLINE: JOIN -->
     <section id="screen-join-online" class="screen" hidden>
-      <p class="lead">Join the rider</p>
-      <button id="btn-join-scan" class="big primary">Scan the rider's QR<small>on the rider's screen</small></button>
+      <ol class="steps" data-steps></ol>
+      <span class="label">Enter the rider's 6-character code</span>
+      <input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
+      <button id="btn-join-go" class="big">Join</button>
+      <button id="btn-join-scan" class="big primary">…or scan the rider's QR<small>on the rider's screen</small></button>
       <div id="join-scan-box" class="scan-box" hidden>
         <video id="join-scan-video" playsinline muted></video>
         <div class="scan-frame"></div>
       </div>
-      <span class="label">…or enter the rider's code</span>
-      <input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123">
-      <button id="btn-join-go" class="big">Join</button>
       <p class="status" data-status></p>
+      <p class="callout" data-stuck hidden></p>
+      <button id="btn-join-qr" class="big">No signal? Pair by offline QR<small>first join the rider's hotspot</small></button>
       <button class="link" data-cancel>Cancel</button>
     </section>
 
     <!-- GROUP CALL: JOIN -->
     <section id="screen-team-join" class="screen" hidden>
       <p class="lead">Join a team call</p>
+      <ol class="steps" data-steps></ol>
       <button id="btn-team-scan" class="big primary">Scan the invite QR<small>on the host's screen</small></button>
       <div id="team-scan-box" class="scan-box" hidden>
         <video id="team-scan-video" playsinline muted></video>
@@ -159,7 +241,8 @@
         <div class="invite-body">
           <div class="invite-qr"><canvas id="invite-qr"></canvas></div>
           <p class="hint">Riders scan this with their phone camera (or in BikeCom: <b>Join a team call → Scan</b>), or type the code above.</p>
-          <button id="btn-invite-share" class="big primary">Share invite link<small>WhatsApp, SMS, Quick Share…</small></button>
+          <button id="btn-invite-wa" class="big primary">Send invite on WhatsApp<small>riders tap the link and join</small></button>
+          <button id="btn-invite-share" class="small">More ways to send (SMS, Quick Share, copy link)</button>
         </div>
       </details>
       <p class="status" data-status></p>
@@ -237,6 +320,7 @@
 
     <!-- OFFLINE QR (both roles) -->
     <section id="screen-qr" class="screen" hidden>
+      <ol class="steps" data-steps></ol>
       <p id="qr-step" class="lead"></p>
       <div id="qr-box" class="qr-box" hidden><canvas id="qr-canvas"></canvas></div>
       <div id="scan-box" class="scan-box" hidden>
@@ -254,6 +338,7 @@
       </div>
       <button id="btn-qr-action" class="big primary" hidden></button>
       <p class="status" data-status></p>
+      <p class="callout" data-stuck hidden></p>
       <details class="tip">
         <summary>Paste the other phone's code by hand</summary>
         <textarea id="qr-text-in" rows="3" placeholder="Paste the other phone's code here"></textarea>
@@ -277,6 +362,15 @@
         <button class="small" data-gate>Noise filter: Normal</button>
       </div>
       <button id="btn-repair" class="big primary" hidden>Re-pair with QR</button>
+      <details id="call-invite" class="invite" hidden>
+        <summary>Rejoin code &amp; QR (if the other phone drops)</summary>
+        <div class="invite-body">
+          <div id="call-code" class="code small-code">------</div>
+          <div class="invite-qr pair-qr"><canvas id="call-qr"></canvas></div>
+          <p class="hint">If the other phone closed BikeCom, it can scan this or enter the code to come back to this call.</p>
+          <button id="btn-call-wa" class="big">Send on WhatsApp</button>
+        </div>
+      </details>
       <button id="btn-unblock" class="big primary" hidden>Tap to enable sound</button>
       <div class="music" data-music>
         <div class="music-head">

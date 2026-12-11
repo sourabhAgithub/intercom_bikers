@@ -11,6 +11,7 @@ import { MusicQueue } from './musicqueue.js';
 import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } from './turn.js';
 import { MusicSink } from './musicsync.js';
 import { FloatCard } from './float.js';
+import { accountsEnabled, currentUser, continueAsGuest, signIn, signUp, signOut, resetPassword, rename, refreshAccount } from './auth.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -45,6 +46,8 @@ const S = {
   qrHandler: null,   // what to do with a scanned / pasted code
   scanner: null,
   joinRetry: 0,
+  active: null,      // the call saved for rejoining after a reload (see saveActive)
+  setupSeen: false,  // offline hotspot checklist already shown in this pairing
 };
 
 /* ---------------- screens & status ---------------- */
@@ -53,6 +56,121 @@ let current = 'home';
 function show(name) {
   document.querySelectorAll('.screen').forEach((el) => { el.hidden = el.id !== `screen-${name}`; });
   current = name;
+  stuckHint(null);
+  $('#user-btn').hidden = name !== 'home' || !currentUser() || !CONFIG.accountsOn;
+}
+
+/* ---------------- step-by-step guidance ---------------- */
+
+// [title, what to do]: the "now" step shows its detail; earlier ones are ticked off.
+const STEPS = {
+  riderCode: [
+    ['Give the pillion this code', 'Read it out, tap "Send on WhatsApp", or let them scan the QR below.'],
+    ['Pillion opens BikeCom', 'On their phone: I\'m the Pillion → type the code → Join (a WhatsApp link fills it in for them).'],
+    ['Wait here', 'Both phones connect by themselves in a few seconds. Keep this screen open.'],
+  ],
+  pillionCode: [
+    ['Get the rider\'s code', 'The rider taps "I\'m the Rider" and gets a 6-character code (or sends you a WhatsApp link).'],
+    ['Type it and tap Join', 'Or tap "Scan the rider\'s QR" and point your camera at the rider\'s screen.'],
+    ['Wait here', 'It connects by itself in a few seconds. Keep this screen open.'],
+  ],
+  riderQr: [
+    ['Pillion scans your QR', 'On their phone: I\'m the Pillion → Scan. Or send the code with Quick Share / AirDrop.'],
+    ['Scan the pillion\'s QR', 'Tap "Scan pillion\'s code" and point your camera at the QR on their phone.'],
+    ['Wait a few seconds', 'The phones connect over your hotspot. No internet is used.'],
+  ],
+  pillionQr: [
+    ['Scan the rider\'s QR', 'Tap "Scan rider\'s code" and point your camera at the rider\'s screen.'],
+    ['Show your QR to the rider', 'Hold your phone up so the rider can scan it (screen brightness up helps).'],
+    ['Wait a few seconds', 'The phones connect over the rider\'s hotspot. No internet is used.'],
+  ],
+  teamJoin: [
+    ['Get the team code', 'The host taps "Host a team call" and shows a QR or sends a WhatsApp link.'],
+    ['Scan it, or type the code', 'Then type your name so the others know who you are.'],
+    ['Tap "Join team call"', 'You will hear everyone who is connected.'],
+  ],
+};
+function setSteps(key, now) {
+  const ol = document.querySelector(`#screen-${current} [data-steps]`);
+  if (!ol) return;
+  ol.replaceChildren(...(STEPS[key] || []).map(([title, text], i) => {
+    const li = document.createElement('li');
+    li.className = i < now ? 'done' : i === now ? 'now' : '';
+    const b = document.createElement('b'); b.textContent = title;
+    const span = document.createElement('span'); span.textContent = text;
+    li.append(b, span);
+    return li;
+  }));
+}
+
+// "Still stuck?" advice, shown on the current screen if nothing has happened after a while.
+let stuckTimer = 0;
+function stuckHint(text, afterMs = 25000) {
+  clearTimeout(stuckTimer);
+  document.querySelectorAll('[data-stuck]').forEach((el) => { el.hidden = true; });
+  if (!text) return;
+  const el = document.querySelector(`#screen-${current} [data-stuck]`);
+  if (!el) return;
+  stuckTimer = setTimeout(() => { el.textContent = text; el.hidden = false; }, afterMs);
+}
+
+/* ---------------- rejoin after a reload ---------------- */
+
+// The call this phone is in, saved so a reload (or the browser killing the page) can rejoin it.
+// { kind: 'pair' | 'group', mode: 'online' | 'offline', role, code, host, id, at }
+const ACTIVE_KEY = 'bikecom-active';
+function saveActive(rec) {
+  S.active = { ...rec, at: Date.now() };
+  try { localStorage.setItem(ACTIVE_KEY, JSON.stringify(S.active)); } catch { /* storage blocked */ }
+}
+function clearActive() {
+  S.active = null;
+  try { localStorage.removeItem(ACTIVE_KEY); } catch { /* storage blocked */ }
+}
+function loadActive() {
+  try { return JSON.parse(localStorage.getItem(ACTIVE_KEY)) || null; } catch { return null; }
+}
+// Keep the timestamp fresh while in the call, so "how long ago" is measured from the last moment we were in it.
+setInterval(() => { if (S.active) saveActive(S.active); }, 30000);
+
+function describeActive(rec) {
+  if (rec.kind === 'group') return `Team call · code ${rec.code}`;
+  const who = rec.role === 'rider' ? 'Rider' : 'Pillion';
+  return rec.mode === 'online' ? `${who} ⇄ ${rec.role === 'rider' ? 'Pillion' : 'Rider'} · code ${rec.code}` : `${who} · offline (QR) call`;
+}
+
+async function resumeCall(rec) {
+  if (rec.kind === 'group') {
+    try { localStorage.setItem('bikecom-team', rec.code); } catch { /* storage blocked */ }
+    return startGroup(rec.code, { host: rec.host, id: rec.id });
+  }
+  if (rec.mode === 'online') {
+    if (rec.role === 'rider') return hostOnline(rec.code);
+    showJoinOnline(rec.code);
+    return joinOnline();
+  }
+  // Offline: the old link died with the page, and with no relay the phones can only find each other by QR again.
+  S.setupSeen = true;
+  return rec.role === 'rider' ? hostQr() : joinQr();
+}
+
+function showResume(rec) {
+  show('resume');
+  $('#resume-what').textContent = describeActive(rec);
+  const mins = Math.max(1, Math.round((Date.now() - rec.at) / 60000));
+  $('#resume-when').textContent = rec.mode === 'offline' && rec.kind !== 'group'
+    ? `${mins} min ago. Offline calls need a quick QR swap to reconnect.`
+    : `${mins < 60 ? mins + ' min' : Math.round(mins / 60) + ' h'} ago`;
+  $('#btn-resume').innerHTML = rec.mode === 'offline' && rec.kind !== 'group'
+    ? 'Re-pair with QR<small>same steps as before, the hotspot setup is skipped</small>'
+    : 'Rejoin this call<small>the other phone reconnects by itself</small>';
+  $('#btn-resume').onclick = guard(() => resumeCall(rec));
+}
+
+/* ---------------- sharing ---------------- */
+
+function shareWhatsApp(text) {
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
 function setStatus(text) {
   const el = document.querySelector(`#screen-${current} [data-status]`);
@@ -201,6 +319,7 @@ function onLinkState(state) {
     S.failCount = 0;
     S.scanner?.stop();
     show('call');
+    renderCallInvite();
     hideCallMsg();
     $('#btn-repair').hidden = true;
     renderCall('Connected', 'ok');
@@ -220,6 +339,9 @@ function onLinkState(state) {
     }
   }
 }
+
+const NOT_CONNECTING = 'Found each other but not connecting yet? Wait a little longer. If it stays like this, '
+  + "put both phones on mobile data, or put the pillion on the rider's hotspot and use offline QR.";
 
 const NO_DIRECT_PATH = "These phones can't reach each other directly on their current networks (common when one is "
   + 'on home Wi-Fi and the other on mobile data). Fix: put both on mobile data, or set up a Connection relay '
@@ -309,17 +431,31 @@ async function startOnlineSignal(code, onMessage) {
   await S.signal.open();
 }
 
-async function hostOnline() {
+// Rider: show a 6-character code (plus WhatsApp link and QR). Reusing `code` after a reload lets the
+// pillion's phone find us again on the same code. With qrFallback (Offline mode), no internet means
+// we go straight to the QR swap instead.
+async function hostOnline(code = newRoomCode(), { qrFallback = false } = {}) {
+  if (qrFallback && !navigator.onLine) return hostQr('No internet on this phone, so pair by QR instead.');
   S.role = 'rider'; S.mode = 'online';
   await ensureMic();
   requestWake();
-  await readyRelay();
-  const code = newRoomCode();
   $('#room-code').textContent = code;
   drawQr($('#room-qr'), roomLink(code));
+  $('#btn-host-qr').classList.remove('primary');
   show('host-online');
-  await startOnlineSignal(code, onRiderMessage);
+  setSteps('riderCode', 0);
+  saveActive({ kind: 'pair', mode: 'online', role: 'rider', code });
+  await readyRelay();
+  try {
+    await startOnlineSignal(code, onRiderMessage);
+  } catch (e) {
+    if (qrFallback && current === 'host-online') return hostQr("Couldn't reach the internet, so pair by QR instead.");
+    $('#btn-host-qr').classList.add('primary');
+    throw new Error("Can't reach the internet to share the code. Check mobile data, or tap \u201cNo signal? Pair by offline QR\u201d below.");
+  }
   setStatus('Waiting for pillion…');
+  stuckHint('Still waiting? Check the pillion typed exactly this code and both phones have internet. '
+    + 'If the pillion is on your hotspot with no signal, tap "No signal? Pair by offline QR" below.', 40000);
   await S.signal.send({ type: 'hello' });
 }
 
@@ -329,6 +465,8 @@ function codeFromRoomLink(text) {
   const m = String(text).match(/[#&?]room=([A-Za-z0-9]{6})/) || String(text).trim().match(/^([A-Za-z0-9]{6})$/);
   return m ? normaliseCode(m[1]) : null;
 }
+const roomText = (code) => `Join my BikeCom intercom. Tap the link, or open BikeCom → I'm the Pillion → enter code ${code}`;
+function shareRoomWhatsApp(code) { shareWhatsApp(`${roomText(code)}\n${roomLink(code)}`); }
 async function shareRoom() {
   const code = $('#room-code').textContent;
   const url = roomLink(code);
@@ -343,12 +481,15 @@ function showJoinOnline(code) {
   show('join-online');
   setStatus('');
   if (code) $('#join-code').value = normaliseCode(code);
+  $('#btn-join-qr').classList.remove('primary');
   highlightPillionJoin();
 }
+// Code first: "Join" is the main button once a full code is there; until then, so is "Scan".
 function highlightPillionJoin() {
   const ready = normaliseCode($('#join-code').value).length === 6;
   $('#btn-join-go').classList.toggle('primary', ready);
   $('#btn-join-scan').classList.toggle('primary', !ready);
+  if (current === 'join-online' && !S.signal) setSteps('pillionCode', ready ? 1 : 0);
 }
 async function scanRoom() {
   stopScan();
@@ -362,6 +503,8 @@ async function scanRoom() {
     throw e;
   } finally { S.scanner = null; }
   $('#join-scan-box').hidden = true;
+  // The rider may be showing an offline QR (no signal): switch to the offline swap with it.
+  if (offerFromText(text)) return joinQr(offerFromText(text));
   const code = codeFromRoomLink(text);
   if (!code) return setStatus("That QR isn't a BikeCom rider code.");
   $('#join-code').value = code;
@@ -375,7 +518,7 @@ async function onRiderMessage(m) {
     const session = crypto.randomUUID().slice(0, 8);
     S.session = session;
     const link = newLink(false);
-    if (current !== 'call') setStatus('Pillion found, connecting…');
+    if (current !== 'call') { setStatus('Pillion found, connecting…'); setSteps('riderCode', 2); stuckHint(NOT_CONNECTING, 20000); }
     const sdp = await link.createOffer();
     if (S.session !== session) return; // a newer join arrived meanwhile
     await S.signal.send({ type: 'offer', session, sdp: await pack({ sdp }) });
@@ -394,9 +537,20 @@ async function joinOnline() {
   S.role = 'pillion'; S.mode = 'online';
   await ensureMic();
   requestWake();
+  setSteps('pillionCode', 2);
+  saveActive({ kind: 'pair', mode: 'online', role: 'pillion', code });
   await readyRelay();
-  await startOnlineSignal(code, onPillionMessage);
+  try {
+    await startOnlineSignal(code, onPillionMessage);
+  } catch (e) {
+    S.signal?.close(); S.signal = null;
+    setSteps('pillionCode', 1);
+    $('#btn-join-qr').classList.add('primary');
+    throw new Error("Can't reach the internet to use the code. Check mobile data, or join the rider's hotspot and tap \u201cNo signal? Pair by offline QR\u201d below.");
+  }
   setStatus('Looking for the rider…');
+  stuckHint('Still looking? Check the rider\'s screen shows this same code and both phones have internet. '
+    + 'No signal? Join the rider\'s hotspot and tap "No signal? Pair by offline QR".', 30000);
   await S.signal.send({ type: 'join' });
   // Keep knocking until the rider answers, backing off 5 s → 60 s to spare the relay's daily quota.
   // (The rider also says hello when it starts, which makes us knock straight away.)
@@ -419,7 +573,7 @@ async function onPillionMessage(m) {
     const reuse = S.link && m.session === S.session;
     S.session = m.session;
     const link = reuse ? S.link : newLink(false);
-    if (current !== 'call') setStatus('Rider found, connecting…');
+    if (current !== 'call') { setStatus('Rider found, connecting…'); stuckHint(NOT_CONNECTING, 20000); }
     const answer = await link.acceptOffer(sdp);
     if (S.session !== m.session) return;
     await S.signal.send({ type: 'answer', session: m.session, sdp: await pack({ sdp: answer }) });
@@ -441,7 +595,7 @@ function groupName() {
 
 const inviteLink = (code) => `${location.origin}${location.pathname}#group=${code}`;
 
-async function startGroup(code, { host = false } = {}) {
+async function startGroup(code, { host = false, id = null } = {}) {
   const name = groupName();
   try { localStorage.setItem('bikecom-team', code); } catch { /* storage blocked */ }
   S.role = 'member'; S.mode = 'group';
@@ -458,8 +612,9 @@ async function startGroup(code, { host = false } = {}) {
   show('group');
   setStatus('Connecting to relay…');
   S.group?.leave();
-  const group = new GroupCall(code, S.stream, name, { host });
+  const group = new GroupCall(code, S.stream, name, { host, id });
   S.group = group;
+  saveActive({ kind: 'group', mode: 'online', role: 'member', code, host, id: group.id });
   group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
   group.addEventListener('track', (e) => { if (e.detail.kind === 'voice') S.gate?.addRemote(e.detail.track); });
   newQueue(group.id, name || 'Rider ' + group.id.slice(0, 3).toUpperCase(), {
@@ -488,6 +643,7 @@ function showTeamJoin(code) {
   if (code) $('#team-code').value = normaliseCode(code);
   else try { $('#team-code').value = normaliseCode(localStorage.getItem('bikecom-team')); } catch { /* storage blocked */ }
   highlightJoin();
+  setSteps('teamJoin', code ? 1 : 0);
 }
 // Highlight "Join" once a full code is there; otherwise "Scan" is the main action.
 function highlightJoin() {
@@ -530,6 +686,10 @@ async function scanInvite() {
   await joinTeam();
 }
 
+function shareInviteWhatsApp() {
+  const code = $('#group-code').textContent;
+  shareWhatsApp(`Join my BikeCom team call. Tap the link, or open BikeCom → Group call → Join a team call → code ${code}\n${inviteLink(code)}`);
+}
 async function shareInvite() {
   const code = $('#group-code').textContent;
   const url = inviteLink(code);
@@ -960,7 +1120,9 @@ function updateCodeActions() {
 async function shareCode() {
   const code = $('#qr-text-out').value;
   if (navigator.share) {
-    try { await navigator.share({ text: code }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    // The rider's code goes as a link, so tapping it opens BikeCom with the code filled in.
+    const data = S.role === 'rider' ? { text: 'BikeCom pairing code (tap the link):', url: offerLink(code) } : { text: code };
+    try { await navigator.share(data); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
   await navigator.clipboard?.writeText(code);
   setStatus('Code copied. Send it to the other phone any way you like, then they tap "Paste code".');
@@ -976,9 +1138,16 @@ async function pasteCode() {
   await handleCode(text);
 }
 
-function qrShow(code, step) {
+// The rider's offline QR is a link: the pillion can scan it with the normal camera app and BikeCom opens
+// with the code in it (works with no internet once BikeCom has been opened on that phone before).
+const offerLink = (code) => `${location.origin}${location.pathname}#o=${code}`;
+function offerFromText(text) {
+  const m = String(text).match(/[#&]o=([A-Za-z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+function qrShow(code, step, { asLink = false } = {}) {
   stopScan();
-  drawQr($('#qr-canvas'), code);
+  drawQr($('#qr-canvas'), asLink ? offerLink(code) : code);
   $('#qr-box').hidden = false;
   $('#code-out').hidden = false;
   $('#qr-text-out').value = code;
@@ -1000,6 +1169,7 @@ async function startScan() {
   $('#scan-box').hidden = false;
   $('#btn-qr-action').hidden = true;
   setStatus('Point the camera at the other phone\'s QR code…');
+  if (S.role === 'rider') setSteps('riderQr', 1);
   S.scanner = scanQr($('#scan-video'));
   let text;
   try { text = await S.scanner.promise; } catch (e) {
@@ -1017,17 +1187,21 @@ function stopScan() {
 }
 async function handleCode(text) {
   if (!S.qrHandler) return;
+  text = offerFromText(text) || String(text).trim();
   let data;
   try { data = isCompact(text) ? expandSdp(text) : await unpack(text); } catch { throw new Error("That isn't a BikeCom code. Try again."); }
   await S.qrHandler(data);
 }
 
-async function hostQr() {
+async function hostQr(note = '') {
   S.role = 'rider'; S.mode = 'offline';
   S.signal?.close(); S.signal = null;
+  clearTimeout(S.joinRetry);
   await ensureMic();
   requestWake();
   show('qr');
+  setSteps('riderQr', 0);
+  saveActive({ kind: 'pair', mode: 'offline', role: 'rider' });
   $('#qr-box').hidden = $('#code-out').hidden = true;
   $('#qr-text-out').value = $('#qr-text-in').value = '';
   $('#qr-step').textContent = 'Preparing…';
@@ -1035,41 +1209,60 @@ async function hostQr() {
   setStatus('');
   const link = newLink(true);
   const sdp = await link.createOffer();
-  qrShow(await offlineCode('o', sdp), "Step 1 of 2: let the pillion scan this QR (or send them the code). Then get the pillion's code back.");
+  qrShow(await offlineCode('o', sdp), "Let the pillion scan this QR (or send them the code). Then scan the pillion's QR.", { asLink: true });
+  if (note) setStatus(note);
   qrAction("Scan pillion's code", async (data) => {
     if (data.t !== 'a') throw new Error("That's not the pillion's answer code.");
     await link.acceptAnswer(data.sdp);
+    setSteps('riderQr', 2);
     setStatus('Connecting…');
+    stuckHint(HOTSPOT_STUCK, 15000);
   });
 }
 
-async function joinQr() {
+const HOTSPOT_STUCK = "Not connecting? The pillion's phone must be connected to the rider's hotspot (Wi-Fi), "
+  + 'and stay on it even if it says "No internet". Check that, then tap Cancel and pair again.';
+
+// offer: the rider's code when it's already known (opened from the rider's QR link, or scanned on the code screen).
+async function joinQr(offer = null) {
   S.role = 'pillion'; S.mode = 'offline';
   S.signal?.close(); S.signal = null;
+  clearTimeout(S.joinRetry);
   await ensureMic();
   requestWake();
   show('qr');
+  setSteps('pillionQr', 0);
+  saveActive({ kind: 'pair', mode: 'offline', role: 'pillion' });
   $('#qr-box').hidden = $('#code-out').hidden = true;
   $('#qr-text-out').value = $('#qr-text-in').value = '';
-  $('#qr-step').textContent = "Step 1 of 2: scan the rider's QR, or paste the code they sent you.";
+  $('#qr-step').textContent = "Scan the rider's QR, or paste the code they sent you.";
   setStatus('');
   qrAction("Scan rider's code", async (data) => {
     if (data.t !== 'o') throw new Error("That's not the rider's code.");
     const link = newLink(true);
     $('#qr-step').textContent = 'Preparing your code…';
     const sdp = await link.acceptOffer(data.sdp);
-    qrShow(await offlineCode('a', sdp), 'Step 2 of 2: send this back to the rider (or let them scan it).');
+    setSteps('pillionQr', 1);
+    qrShow(await offlineCode('a', sdp), 'Now let the rider scan this QR (or send the code back to them).');
     qrAction(null, null);
     setStatus('Waiting for the rider to scan…');
+    stuckHint(HOTSPOT_STUCK, 45000);
   });
+  if (offer) await handleCode(offer);
 }
 
 /* ---------------- OFFLINE: hotspot setup checklist ---------------- */
 
 function setupSkipped() { try { return localStorage.getItem('bikecom-offline-setup') === 'skip'; } catch { return false; } }
-function startOffline(role) {
-  if (setupSkipped()) return role === 'rider' ? hostQr() : joinQr();
+// Offline mode: hotspot checklist first, then the 6-character code (if there's any signal),
+// with the QR swap as the backup.
+const offlinePair = (role) => (role === 'rider' ? hostOnline(undefined, { qrFallback: true }) : showJoinOnline());
+// qr: go to the QR swap after the checklist (the "No signal? Pair by offline QR" buttons).
+function startOffline(role, { qr = false } = {}) {
+  const next = () => (qr ? (role === 'rider' ? hostQr() : joinQr()) : offlinePair(role));
+  if (setupSkipped() || S.setupSeen) return next();
   S.setupRole = role;
+  S.setupNext = next;
   show('offline-setup');
   document.querySelectorAll('[data-setup]').forEach((el) => { el.hidden = el.dataset.setup !== role; });
   $('#setup-skip').checked = false;
@@ -1085,12 +1278,27 @@ function startOffline(role) {
 }
 $('#btn-setup-go').onclick = guard(() => {
   try { if ($('#setup-skip').checked) localStorage.setItem('bikecom-offline-setup', 'skip'); } catch { /* storage blocked */ }
-  return S.setupRole === 'rider' ? hostQr() : joinQr();
+  S.setupSeen = true;
+  return S.setupNext();
 });
 
 /* ---------------- end call ---------------- */
 
+// Online rider ⇄ pillion: the code + QR stay on the call screen, so a phone that dropped or reloaded can come back.
+function renderCallInvite() {
+  const code = S.mode === 'online' ? S.active?.code : null;
+  $('#call-invite').hidden = !code;
+  if (!code || $('#call-code').textContent === code) return;
+  $('#call-code').textContent = code;
+  drawQr($('#call-qr'), roomLink(code));
+  $('#call-invite').open = false;
+}
+
 function endCall(reason) {
+  clearActive();
+  stuckHint(null);
+  $('#call-invite').hidden = true;
+  $('#call-code').textContent = '';
   if (S.signal && reason == null) S.signal.send({ type: 'bye' }).catch(() => {});
   // Tell the other phone we hung up, also when offline (data channel); give it a moment to go out.
   const saidBye = reason == null && S.link?.sendData({ t: 'bye' });
@@ -1127,6 +1335,12 @@ $('#btn-host').onclick = guard(() => (selectedMode() === 'online' ? hostOnline()
 $('#btn-join').onclick = guard(() => (selectedMode() === 'offline' ? startOffline('pillion') : showJoinOnline()));
 $('#btn-join-scan').onclick = guard(scanRoom);
 $('#btn-room-share').onclick = guard(shareRoom);
+$('#btn-room-wa').onclick = () => shareRoomWhatsApp($('#room-code').textContent);
+$('#btn-call-wa').onclick = () => shareRoomWhatsApp($('#call-code').textContent);
+$('#btn-invite-wa').onclick = shareInviteWhatsApp;
+$('#btn-host-qr').onclick = guard(() => startOffline('rider', { qr: true }));
+$('#btn-join-qr').onclick = guard(() => { stopScan(); return startOffline('pillion', { qr: true }); });
+$('#btn-resume-no').onclick = () => { clearActive(); show('home'); };
 $('#btn-join-go').onclick = guard(joinOnline);
 $('#join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') guard(joinOnline)(); });
 document.querySelectorAll('[data-name]').forEach((el) => el.addEventListener('input', () => {
@@ -1193,8 +1407,13 @@ document.querySelectorAll('[data-mute]').forEach((b) => { b.onclick = () => setM
 document.querySelectorAll('[data-ride]').forEach((b) => { b.onclick = () => { $('#ride').hidden = false; }; });
 $('#ride').onclick = () => { $('#ride').hidden = true; };
 document.querySelectorAll('[data-hangup]').forEach((b) => { b.onclick = () => endCall(null); });
-$('#btn-g-unblock').onclick = () => Promise.all([S.group?.resumeAudio(), S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-g-unblock').hidden = true; }).catch(fail);
-$('#btn-unblock').onclick = () => Promise.all([remoteAudio.play(), musicAudio.srcObject ? musicSink.resume() : null, S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
+// Any tap wakes up audio the browser held back (e.g. after rejoining by itself on reload).
+document.addEventListener('pointerdown', () => {
+  S.gate?.resume();
+  if (remoteAudio.srcObject && remoteAudio.paused) remoteAudio.play().catch(() => {});
+}, { capture: true });
+$('#btn-g-unblock').onclick = () => Promise.all([S.gate?.resume(), S.group?.resumeAudio(), S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-g-unblock').hidden = true; }).catch(fail);
+$('#btn-unblock').onclick = () => Promise.all([S.gate?.resume(), remoteAudio.play(), musicAudio.srcObject ? musicSink.resume() : null, S.queue?.player?.entryId ? S.queue.player.resume() : null]).then(() => { $('#btn-unblock').hidden = true; }).catch(fail);
 $('#btn-repair').onclick = guard(() => {
   S.everConnected = false;
   S.signal?.close(); S.signal = null;
@@ -1203,26 +1422,142 @@ $('#btn-repair').onclick = guard(() => {
 
 /* ---------------- start ---------------- */
 
+/* ---------------- accounts: welcome (log in / guest) and account screens ---------------- */
+
+function setNameEverywhere(name) {
+  document.querySelectorAll('[data-name]').forEach((el) => { el.value = name; });
+  try { localStorage.setItem('bikecom-name', name); } catch { /* storage blocked */ }
+}
+function renderUser() {
+  const u = currentUser();
+  $('#user-btn').textContent = !u ? '' : u.type === 'account' ? '👤 ' + (u.name || u.email) : '👤 Guest';
+  $('#user-btn').hidden = current !== 'home' || !u || !CONFIG.accountsOn;
+  if (u?.type === 'account' && u.name) setNameEverywhere(u.name);
+}
+const authMode = () => document.querySelector('input[name=authmode]:checked').value;
+function renderAuthForm() {
+  const signup = authMode() === 'signup';
+  document.querySelector('[data-signup-only]').hidden = !signup;
+  $('#btn-auth').textContent = signup ? 'Create account' : 'Log in';
+  $('#auth-pass').autocomplete = signup ? 'new-password' : 'current-password';
+  $('#btn-forgot').hidden = signup;
+  $('#auth-form').hidden = !accountsEnabled();
+  $('#auth-off').hidden = accountsEnabled();
+}
+function showWelcome() {
+  show('welcome');
+  renderAuthForm();
+  setStatus(accountsEnabled() && !navigator.onLine ? 'No internet: logging in needs internet once. You can continue as a guest.' : '');
+}
+function goHome() { show('home'); renderUser(); }
+
+document.querySelectorAll('input[name=authmode]').forEach((r) => r.addEventListener('change', () => { renderAuthForm(); setStatus(''); }));
+$('#auth-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  guard(async () => {
+    const email = $('#auth-email').value, pass = $('#auth-pass').value;
+    if (!email.trim() || !pass) return setStatus('Enter your email and password.');
+    $('#btn-auth').disabled = true;
+    setStatus(authMode() === 'signup' ? 'Creating your account…' : 'Logging in…');
+    try {
+      const user = authMode() === 'signup' ? await signUp($('#auth-name').value, email, pass) : await signIn(email, pass);
+      $('#auth-pass').value = '';
+      setStatus('');
+      setNameEverywhere(user.name);
+      goHome();
+      $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`;
+    } finally { $('#btn-auth').disabled = false; }
+  })();
+});
+$('#btn-forgot').onclick = guard(async () => {
+  await resetPassword($('#auth-email').value);
+  setStatus('Password reset email sent. Check your inbox (and spam folder).');
+});
+$('#btn-guest').onclick = () => {
+  let name = '';
+  try { name = localStorage.getItem('bikecom-name') || ''; } catch { /* storage blocked */ }
+  continueAsGuest(name);
+  goHome();
+};
+$('#user-btn').onclick = () => {
+  const u = currentUser();
+  if (!u) return showWelcome();
+  show('account');
+  $('#acct-who').textContent = u.type === 'account' ? `Logged in as ${u.email}` : 'You are using BikeCom as a guest.';
+  try { $('#acct-name').value = u.name || localStorage.getItem('bikecom-name') || ''; } catch { $('#acct-name').value = u.name || ''; }
+  $('#btn-acct-login').hidden = u.type === 'account' || !accountsEnabled();
+  $('#btn-logout').hidden = u.type !== 'account';
+};
+$('#btn-acct-save').onclick = guard(async () => {
+  const name = $('#acct-name').value.trim().slice(0, 20);
+  await rename(name);
+  setNameEverywhere(name);
+  renderUser();
+  setStatus('Saved.');
+});
+$('#btn-acct-login').onclick = () => { signOut(); showWelcome(); };
+$('#btn-logout').onclick = () => {
+  if (!confirm('Log out of BikeCom on this phone?')) return;
+  signOut();
+  showWelcome();
+};
+$('#btn-acct-back').onclick = goHome;
+
+/* ---------------- start ---------------- */
+
 updateNet();
 document.querySelector(`input[name=mode][value=${navigator.onLine ? 'online' : 'offline'}]`).checked = true;
 updateModeHint();
-if (codeFromRoomLink(location.hash)) {
-  // Opened from the rider's QR / link: go straight to "Join the rider" with the code filled in.
-  document.querySelector('input[name=mode][value=online]').checked = true;
-  document.querySelector('input[name=kind][value=pair]').checked = true;
-  updateModeHint();
-  showJoinOnline(codeFromRoomLink(location.hash));
-  history.replaceState(null, '', location.pathname + location.search);
-}
 try { const n = localStorage.getItem('bikecom-name') || ''; document.querySelectorAll('[data-name]').forEach((el) => { el.value = n; }); } catch { /* storage blocked */ }
-if (codeFromInvite(location.hash)) {
-  // Opened from an invite link / QR: go straight to "Join team call" with the code filled in.
-  document.querySelector('input[name=mode][value=online]').checked = true;
-  document.querySelector('input[name=kind][value=group]').checked = true;
-  updateModeHint();
-  showTeamJoin(codeFromInvite(location.hash));
-  history.replaceState(null, '', location.pathname + location.search); // don't rejoin on reload
+renderUser();
+
+{
+  // What opened the page decides the first screen: a link from the other phone, then a call to rejoin,
+  // then the welcome screen on a first visit.
+  const roomCode = codeFromRoomLink(location.hash);
+  const teamCode = codeFromInvite(location.hash);
+  const offer = offerFromText(location.hash);
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search); // don't reuse on reload
+  const rec = loadActive();
+  const age = rec ? Date.now() - (rec.at || 0) : Infinity;
+  if (offer) {
+    // Opened from the rider's offline QR / link: start the offline swap with the rider's code.
+    document.querySelector('input[name=mode][value=offline]').checked = true;
+    updateModeHint();
+    S.setupSeen = true;
+    guard(joinQr)(offer);
+  } else if (roomCode) {
+    // Opened from the rider's QR / link: go straight to "Join the rider" with the code filled in.
+    document.querySelector('input[name=mode][value=online]').checked = true;
+    document.querySelector('input[name=kind][value=pair]').checked = true;
+    updateModeHint();
+    showJoinOnline(roomCode);
+  } else if (teamCode) {
+    // Opened from an invite link / QR: go straight to "Join team call" with the code filled in.
+    document.querySelector('input[name=mode][value=online]').checked = true;
+    document.querySelector('input[name=kind][value=group]').checked = true;
+    updateModeHint();
+    showTeamJoin(teamCode);
+  } else if (rec && age < CONFIG.resumeAutoMs && rec.mode === 'online') {
+    // Reloaded during an online call (or the browser dropped the page): rejoin by itself.
+    showResume(rec);
+    setStatus('Rejoining your call…');
+    guard(async () => {
+      await resumeCall(rec);
+      // Started without a tap: the browser may hold sound and the mic filter until the screen is touched.
+      if (S.gate?.ctx && S.gate.ctx.state !== 'running') {
+        $('#btn-unblock').hidden = false;
+        $('#btn-g-unblock').hidden = false;
+      }
+    })();
+  } else if (rec && age < CONFIG.resumeAskMs) {
+    showResume(rec);
+  } else {
+    if (rec) clearActive();
+    if (!currentUser() && CONFIG.accountsOn) showWelcome(); // login paused while accountsOn is false
+  }
 }
+if (CONFIG.accountsOn) refreshAccount().then(renderUser).catch(() => {});
 try { const g = localStorage.getItem('bikecom-gate'); if (GATE_MODES.includes(g)) S.gateMode = g; } catch { /* storage blocked */ }
 renderGate();
 renderMusic();

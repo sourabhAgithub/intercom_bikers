@@ -13,8 +13,19 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
   - *Online code*: 6-char room code, also shown as a QR / link (`#room=CODE` opens the pillion's join screen); offer/answer swapped through the public **ntfy.sh** relay
     (`?cache=no`, SSE subscribe). Voice never goes through it.
   - *Offline (no internet)*: a hotspot setup checklist screen first (skippable, localStorage
-    `bikecom-offline-setup`), then rider shows offer QR → pillion scans, shows answer QR → rider scans. Plus a
-    copy/paste text fallback (also used for desktop testing).
+    `bikecom-offline-setup`), then **code first**: the same 6-char code / WhatsApp link as online (`hostOnline`
+    with `qrFallback`), falling back to the QR swap when the relay can't be reached, or via the
+    "No signal? Pair by offline QR" buttons. QR swap: rider shows offer QR (a link `#o=<code>`, so the camera
+    app opens BikeCom) → pillion scans, shows answer QR (raw code) → rider scans. Plus a copy/paste text
+    fallback (also used for desktop testing). A 6-char code can't work with zero internet (user knows).
+- **WhatsApp sharing** via `https://wa.me/?text=` on the rider code screen, call screen, group invite.
+- **Rejoin after reload**: `saveActive()` stores the call in localStorage `bikecom-active` (heartbeat every 30 s),
+  `endCall` clears it. On load: online/group within `resumeAutoMs` → rejoin by itself (`resumeCall`), older →
+  "Rejoin" screen; offline → "Re-pair with QR". Group members reuse their id (`GroupCall` `id` option).
+- **Step guidance**: `setSteps(key, n)` fills `[data-steps]` on the current screen from `STEPS`;
+  `stuckHint(text, ms)` shows a `[data-stuck]` callout if nothing happens (cleared by `show()`).
+- **Login is paused** (`CONFIG.accountsOn = false`): `js/auth.js` (Firebase Auth REST, email/password + Guest,
+  user in localStorage `bikecom-user`), welcome/account screens. User wants it later, free tier only.
 - **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
   + base64url, prefixed `Z` (or `J` uncompressed). Offline offer ≈ 1,000 chars → fits one QR.
 - **Screen-off limits**: Android Chrome usually keeps running when locked; iOS Safari mutes the mic.
@@ -41,7 +52,8 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - `js/qr.js`: draw (qrcode-generator) and scan (BarcodeDetector, falling back to jsQR)
 - `js/pack.js`: compress/encode the connection details
 - `js/float.js`: `FloatCard`, the Picture-in-Picture status card (data from `floatInfo()` in app.js)
-- `js/config.js`: relay URL, STUN/TURN, timeouts
+- `js/auth.js`: Firebase Auth over REST (paused)
+- `js/config.js`: relay URL, STUN/TURN, timeouts, `accountsOn`, `firebaseApiKey`, rejoin timing
 - `sw.js`: offline cache, network-first with 3 s timeout. **Bump `VERSION` on every change.**
   Don't list `index.html` in the cache: the host redirects it to `/`, so cache `./` instead.
 - `vendor/`: qrcode-generator (ES module) and jsQR (global script), both MIT
@@ -65,4 +77,5 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - Real-phone tests: floating window on Android/iPhone (auto-float, mic while floating, mute/hang-up buttons),
   hotspot + online pairing, offline QR, Bluetooth headset routing, screen lock on
   Android/iOS, wind noise.
+- Turn login back on: Firebase project + `firebaseApiKey` + `accountsOn: true` (not tested against a real project).
 - Possible next steps: TURN fallback, a voice level meter, Capacitor wrapper for iOS background audio.

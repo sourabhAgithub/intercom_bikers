@@ -20,9 +20,9 @@ export function normaliseCode(code) {
 
 /** Events: 'message' (detail: { type, from, ...payload }) */
 export class OnlineSignal extends EventTarget {
-  constructor(room, prefix = CONFIG.topicPrefix) {
+  constructor(room, prefix = CONFIG.topicPrefix, id = null) {
     super();
-    this.id = crypto.randomUUID();
+    this.id = id || crypto.randomUUID(); // kept after a reload, so the others see the same member
     this.topic = prefix + room;
     this.es = null;
   }

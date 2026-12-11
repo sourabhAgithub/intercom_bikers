@@ -7,17 +7,28 @@ It's free, needs no accounts or build step, and the code is plain HTML/JS.
 
 | | Online code | Offline (no internet) |
 |---|---|---|
-| Pairing | Rider gets a 6-letter code **and a QR**; pillion types the code, scans the QR in BikeCom, or opens the link (camera app / Send link) | Rider's code goes to the pillion and the pillion's code comes back, either by **Send code / Paste code** (Quick Share, AirDrop) or by scanning the QR |
-| Needs internet? | Only to pair (via the free `ntfy.sh` relay) | Never |
+| Pairing | Rider gets a 6-character code, a **Send on WhatsApp** button and a QR; pillion types the code, taps the WhatsApp link, or scans the QR (camera app or BikeCom) | **Code first:** same 6-character code / WhatsApp link as online while the rider still has some signal. **No signal:** "Pair by offline QR": rider's QR goes to the pillion (it's a link, so the phone camera app opens BikeCom) and the pillion's QR comes back; or **Send code / Paste code** (Quick Share, AirDrop) |
+| Needs internet? | Only to pair (via the free `ntfy.sh` relay) | Only for the code; the QR swap needs none |
 | Voice route | Phone ⇄ phone (local Wi-Fi if on the hotspot, otherwise over the internet) | Phone ⇄ phone over the hotspot Wi-Fi |
-| Drop recovery | Automatic re-pair through the relay | "Re-pair with QR" button |
+| Drop recovery | Automatic re-pair through the relay. The call screen keeps a **rejoin code & QR** | "Re-pair with QR" button |
+| Page reloaded | Rejoins the **same call by itself** (same code) | Asks "Re-pair with QR" (a reload ends the hotspot link) |
 | Before pairing | Nothing | A checklist screen walks both people through it: rider turns on the hotspot, pillion joins it (keeps Wi-Fi when told "no internet", turns off Wi-Fi Assist / Adaptive Wi-Fi). "Don't show this again" skips it next time |
 
 The home screen has a **"Which option should I pick?"** box explaining each option in a line or two.
+Every connecting screen shows **numbered steps** (what to do now on this phone and on the other one), and a
+**"still stuck?"** tip appears if nothing happens for a while.
+
+**Rejoin after a reload:** the call in progress is saved on the phone (`bikecom-active`). If the page reloads or
+the browser drops it, BikeCom rejoins the same call by itself (within 10 minutes; up to 12 h it asks first).
+Group members keep the same id, so they don't show up twice.
+
+**Login (paused):** `js/auth.js` has email/password accounts through Firebase Authentication's free plan
+(REST API, no SDK) plus Guest. It's switched off with `accountsOn: false` in `js/config.js`; turning it on also
+needs `firebaseApiKey`.
 
 **Group call (online only):** under *Online code*, pick **Group call**.
 - One rider taps **Host a team call**. The call screen shows the 6-letter team code, an **invite QR** and a
-  **Share invite link** button (WhatsApp, SMS, Quick Share…).
+  **Send invite on WhatsApp** button (plus SMS, Quick Share…).
 - Others tap **Join a team call** and **scan the invite QR** (or type the code), or just scan the QR with the
   phone's camera / tap the shared link: BikeCom opens with the code filled in, one tap to join.
 - Each phone links directly to every other phone (a mesh), so it works best with up to ~6 people. There's no
@@ -147,7 +158,8 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `img/ride-bg.svg`: Ride mode background
 - `js/qr.js`, `js/pack.js`: QR draw/scan and compression of the connection details
 - `js/compact.js`: short offline codes (keeps only what a hotspot call needs)
-- `js/config.js`: relay URL, STUN/TURN servers, timeouts
+- `js/auth.js`: accounts (Firebase email/password over REST) and Guest; paused via `accountsOn`
+- `js/config.js`: relay URL, STUN/TURN servers, timeouts, accounts switch, rejoin timing
 - `sw.js`: offline cache (bump `VERSION` after editing files)
 - `vendor/`: `qrcode-generator` and `jsQR` (MIT)
 
@@ -155,6 +167,8 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 
 - Over the internet **without** the hotspot, some mobile carriers block direct phone-to-phone links.
   If that happens, use the hotspot, or add a TURN server in `js/config.js`.
+- An offline (no signal) pairing can't use a 6-character code: with no server, the code itself has to carry
+  the connection details (~130 characters), so it's a QR or a shared link instead.
 - Anyone who knows the 6-letter room code could join while the rider is waiting. Pair, then go.
 - Connection details (including IP addresses) pass through the public ntfy.sh relay during online pairing.
   Set `ntfyBase` to a self-hosted ntfy server if that matters to you.

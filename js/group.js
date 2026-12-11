@@ -25,14 +25,14 @@ export const RIDER_COLORS = ['#ffb020', '#4cc3ff', '#ff6b9a', '#5fe08f', '#b693f
  *  'blocked' (browser blocked autoplay), 'track' (detail: { track, kind: 'voice' | 'music' }),
  *  'data' (detail: { from, msg }: an app message from a member, e.g. the shared music queue) */
 export class GroupCall extends EventTarget {
-  constructor(code, stream, name, { host = false } = {}) {
+  constructor(code, stream, name, { host = false, id = null } = {}) {
     super();
     this.code = code;
     this.stream = stream;
     this.name = name;
     this.host = host;
     this.color = RIDER_COLORS[Math.floor(Math.random() * 6)]; // one of the 6 most distinct, until we see who's here
-    this.signal = new OnlineSignal(code, CONFIG.groupTopicPrefix);
+    this.signal = new OnlineSignal(code, CONFIG.groupTopicPrefix, id);
     this.id = this.signal.id;
     this.peers = new Map(); // id → { id, name, link, audio, session, offeredAt, lostAt }
     this.lastHello = 0;
