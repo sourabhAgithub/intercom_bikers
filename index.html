@@ -67,12 +67,16 @@
     <!-- ACCOUNT -->
     <section id="screen-account" class="screen" hidden>
       <p id="acct-who" class="lead"></p>
+      <div class="field">
+        <span class="label">Your picture (shown to others in group calls)</span>
+        <div id="avatar-grid" class="avatar-grid" role="radiogroup" aria-label="Pick your picture"></div>
+      </div>
       <label class="field">
         <span class="label">Your name (shown to others)</span>
         <input id="acct-name" class="text-input" data-name maxlength="20" autocomplete="nickname" placeholder="e.g. Arun">
       </label>
-      <button id="btn-acct-save" class="big">Save name</button>
-      <button id="btn-acct-login" class="big primary" hidden>Log in or create an account</button>
+      <button id="btn-acct-save" class="big primary">Save</button>
+      <button id="btn-acct-login" class="big" hidden>Log in or create an account</button>
       <button id="btn-logout" class="big danger">Log out</button>
       <p class="status" data-status></p>
       <button class="link" id="btn-acct-back">Back</button>

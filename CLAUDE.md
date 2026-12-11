@@ -29,6 +29,10 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
   plan only, no Analytics. Links (`#room`, `#group`, `#o`) skip the welcome screen. A deleted account → welcome.
   **Google sign-in**: Google Identity Services button (script loaded on the welcome screen only) → ID token →
   Firebase `accounts:signInWithIdp`. `googleClientId` in config; authorised origins: the live site + localhost:8080.
+  (Two "Web client (auto created…)" exist in Google Cloud; ours is the `…-7hgb…` one.)
+- **Profile pictures**: `js/avatars.js` (original SVGs only; no copyrighted characters such as Naruto, user asked,
+  declined). Picked on the account screen; stored in the user record and Firebase `photoUrl` `bikecom-avatar:<id>`;
+  sent in group `g-hello`/`g-here` as `avatar` (validated against the list before drawing).
 - **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
   + base64url, prefixed `Z` (or `J` uncompressed). Offline offer ≈ 1,000 chars → fits one QR.
 - **Screen-off limits**: Android Chrome usually keeps running when locked; iOS Safari mutes the mic.
@@ -55,7 +59,8 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - `js/qr.js`: draw (qrcode-generator) and scan (BarcodeDetector, falling back to jsQR)
 - `js/pack.js`: compress/encode the connection details
 - `js/float.js`: `FloatCard`, the Picture-in-Picture status card (data from `floatInfo()` in app.js)
-- `js/auth.js`: Firebase Auth over REST (email/password + Guest)
+- `js/auth.js`: Firebase Auth over REST (email/password, Google, Guest)
+- `js/avatars.js`: profile picture SVGs
 - `js/config.js`: relay URL, STUN/TURN, timeouts, `accountsOn`, `firebaseApiKey`, rejoin timing
 - `sw.js`: offline cache, network-first with 3 s timeout. **Bump `VERSION` on every change.**
   Don't list `index.html` in the cache: the host redirects it to `/`, so cache `./` instead.

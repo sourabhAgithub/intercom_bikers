@@ -217,3 +217,15 @@ button[hidden] { display: none; }
 .google-box { display: flex; justify-content: center; min-height: 44px; }
 .google-box iframe { color-scheme: light; } /* same scheme as Google's button page, so no white box around it */
 .google-box[hidden], .or[hidden] { display: none; }
+
+/* profile pictures */
+.avatar-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.avatar-grid button { padding: 0; aspect-ratio: 1; border-radius: 50%; border: 3px solid transparent; background: none; overflow: hidden; }
+.avatar-grid button svg { display: block; width: 100%; height: 100%; }
+.avatar-grid button[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.avatar-grid .none { display: grid; place-items: center; font-size: 13px; color: var(--muted); border: 2px dashed var(--line); }
+.pill.user { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 2px; }
+.pill.user svg { width: 22px; height: 22px; flex: none; }
+.pill.user.no-pic { padding: 3px 10px; }
+.roster .avatar.pic { background: none; box-shadow: 0 0 0 2px var(--who); }
+.roster .avatar.pic svg { width: 100%; height: 100%; border-radius: 50%; display: block; }

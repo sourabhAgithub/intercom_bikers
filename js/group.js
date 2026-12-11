@@ -16,6 +16,7 @@ import { VoiceLink } from './rtc.js';
 import { OnlineSignal } from './signal-online.js';
 import { pack, unpack } from './pack.js';
 import { MusicSink } from './musicsync.js';
+import { isAvatar } from './avatars.js';
 
 // Rider colors, most distinct first. Each member keeps one nobody else in the call is using.
 export const RIDER_COLORS = ['#ffb020', '#4cc3ff', '#ff6b9a', '#5fe08f', '#b693ff', '#2fd6c4', '#ff5a5a', '#c6e84f', '#6f8cff', '#d8dbe6'];
@@ -25,12 +26,13 @@ export const RIDER_COLORS = ['#ffb020', '#4cc3ff', '#ff6b9a', '#5fe08f', '#b693f
  *  'blocked' (browser blocked autoplay), 'track' (detail: { track, kind: 'voice' | 'music' }),
  *  'data' (detail: { from, msg }: an app message from a member, e.g. the shared music queue) */
 export class GroupCall extends EventTarget {
-  constructor(code, stream, name, { host = false, id = null } = {}) {
+  constructor(code, stream, name, { host = false, id = null, avatar = null } = {}) {
     super();
     this.code = code;
     this.stream = stream;
     this.name = name;
     this.host = host;
+    this.avatar = isAvatar(avatar) ? avatar : null; // picture id (avatars.js), shown to everyone
     this.color = RIDER_COLORS[Math.floor(Math.random() * 6)]; // one of the 6 most distinct, until we see who's here
     this.signal = new OnlineSignal(code, CONFIG.groupTopicPrefix, id);
     this.id = this.signal.id;
@@ -68,6 +70,7 @@ export class GroupCall extends EventTarget {
       state: p.link?.state || 'new',
       host: p.host,
       color: p.color,
+      avatar: p.avatar,
       stuck: p.link?.state !== 'connected' && !!p.lostAt && Date.now() - p.lostAt > 25000, // can't get through
     }));
   }
@@ -82,19 +85,21 @@ export class GroupCall extends EventTarget {
 
   hello(to) {
     this.lastHello = Date.now();
-    return this.send({ type: 'g-hello', name: this.name, host: this.host, color: this.color, ...(to ? { to } : {}) });
+    return this.send({ type: 'g-hello', name: this.name, host: this.host, color: this.color, avatar: this.avatar, ...(to ? { to } : {}) });
   }
 
-  upsert(id, name, host, color) {
+  upsert(id, name, host, color, avatar) {
     let p = this.peers.get(id);
     const isNew = !p;
+    if (avatar !== undefined) avatar = isAvatar(avatar) ? avatar : null; // undefined: an older app that doesn't send one
     if (!p) {
-      p = { id, name, host: !!host, color, link: null, audio: null, musicAudio: null, session: null, offeredAt: 0, lostAt: Date.now() };
+      p = { id, name, host: !!host, color, avatar: avatar || null, link: null, audio: null, musicAudio: null, session: null, offeredAt: 0, lostAt: Date.now() };
       this.peers.set(id, p);
     } else {
       if (name) p.name = name;
       if (host !== undefined && !!host !== p.host) { p.host = !!host; this.emit('members'); }
       if (color && color !== p.color) { p.color = color; this.emit('change'); }
+      if (avatar !== undefined && avatar !== p.avatar) { p.avatar = avatar; this.emit('change'); }
     }
     this.pickColor();
     if (isNew) { this.emit('change'); this.emit('members'); }
@@ -106,11 +111,11 @@ export class GroupCall extends EventTarget {
     if (m.to && m.to !== this.id) return; // meant for someone else
 
     if (m.type === 'g-hello') {
-      const { p, isNew } = this.upsert(m.from, m.name, m.host, m.color);
-      if (isNew || p.link?.state !== 'connected') await this.send({ type: 'g-here', to: p.id, name: this.name, host: this.host, color: this.color });
+      const { p, isNew } = this.upsert(m.from, m.name, m.host, m.color, m.avatar);
+      if (isNew || p.link?.state !== 'connected') await this.send({ type: 'g-here', to: p.id, name: this.name, host: this.host, color: this.color, avatar: this.avatar });
       this.maybeOffer(p);
     } else if (m.type === 'g-here') {
-      const { p } = this.upsert(m.from, m.name, m.host, m.color);
+      const { p } = this.upsert(m.from, m.name, m.host, m.color, m.avatar);
       this.maybeOffer(p);
     } else if (m.type === 'g-offer') {
       const { p } = this.upsert(m.from);
@@ -247,6 +252,14 @@ export class GroupCall extends EventTarget {
 
 
   memberIds() { return [...this.peers.keys()]; }
+
+  // Name or picture changed during the call: tell everyone.
+  setProfile(name, avatar) {
+    this.name = name || this.name;
+    this.avatar = isAvatar(avatar) ? avatar : null;
+    this.emit('change');
+    this.hello();
+  }
 
   // If someone already has our color, the newer pick (larger id) moves to a free one and re-announces.
   pickColor() {

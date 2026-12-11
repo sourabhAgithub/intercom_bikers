@@ -11,7 +11,8 @@ import { MusicQueue } from './musicqueue.js';
 import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } from './turn.js';
 import { MusicSink } from './musicsync.js';
 import { FloatCard } from './float.js';
-import { accountsEnabled, googleEnabled, currentUser, continueAsGuest, signIn, signUp, signInWithGoogle, signOut, resetPassword, rename, refreshAccount } from './auth.js';
+import { accountsEnabled, googleEnabled, currentUser, continueAsGuest, signIn, signUp, signInWithGoogle, signOut, resetPassword, saveProfile, refreshAccount } from './auth.js';
+import { AVATARS, avatarSvg, isAvatar } from './avatars.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -612,7 +613,7 @@ async function startGroup(code, { host = false, id = null } = {}) {
   show('group');
   setStatus('Connecting to relay…');
   S.group?.leave();
-  const group = new GroupCall(code, S.stream, name, { host, id });
+  const group = new GroupCall(code, S.stream, name, { host, id, avatar: currentUser()?.avatar || null });
   S.group = group;
   saveActive({ kind: 'group', mode: 'online', role: 'member', code, host, id: group.id });
   group.addEventListener('change', () => { if (S.group === group) renderGroup(); });
@@ -716,10 +717,12 @@ function renderGroup() {
   ul.replaceChildren();
   const q = S.queue;
   const dj = q?.state.now?.owner;
-  const addRow = ({ id, name, state, level, host, toggle }) => {
+  const addRow = ({ id, name, state, level, host, toggle, avatar }) => {
     const li = document.createElement('li');
     li.style.setProperty('--who', colorFor(id));
-    const av = document.createElement('span'); av.className = 'avatar'; av.textContent = (name || '?').trim().charAt(0).toUpperCase();
+    const av = document.createElement('span'); av.className = 'avatar';
+    if (isAvatar(avatar)) { av.classList.add('pic'); av.innerHTML = avatarSvg(avatar); } // fixed list only
+    else av.textContent = (name || '?').trim().charAt(0).toUpperCase();
     const dot = document.createElement('span'); dot.className = 'dot ' + level;
     av.append(dot);
     const who = document.createElement('span'); who.className = 'who'; who.textContent = name;
@@ -730,7 +733,7 @@ function renderGroup() {
     ul.append(li);
   };
   const me = S.muted ? 'Mic muted' : S.speaking ? 'Speaking' : S.speaking === false ? 'Quiet' : 'Mic on';
-  addRow({ id: g.id, name: (g.name || 'You') + ' (you)', state: me + (g.id === dj ? ' · ♫' : ''), level: S.muted ? 'bad' : 'ok', host: g.host });
+  addRow({ id: g.id, name: (g.name || 'You') + ' (you)', state: me + (g.id === dj ? ' · ♫' : ''), level: S.muted ? 'bad' : 'ok', host: g.host, avatar: g.avatar });
   for (const p of people) {
     // The host gets a ♫ on/off button per rider: may they use the music controls?
     let toggle = null;
@@ -743,7 +746,7 @@ function renderGroup() {
       toggle.onclick = () => q.setBlocked(p.id, allowed);
     }
     addRow({ id: p.id, name: p.name, state: (STATE_LABEL[p.state] || p.state) + (p.id === dj ? ' · ♫' : ''),
-      level: p.state === 'connected' ? 'ok' : 'warn', host: p.host, toggle });
+      level: p.state === 'connected' ? 'ok' : 'warn', host: p.host, toggle, avatar: p.avatar });
   }
   renderMusic();
 
@@ -1430,7 +1433,11 @@ function setNameEverywhere(name) {
 }
 function renderUser() {
   const u = currentUser();
-  $('#user-btn').textContent = !u ? '' : u.type === 'account' ? '👤 ' + (u.name || u.email) : '👤 ' + (u.name ? u.name + ' (guest)' : 'Guest');
+  const label = !u ? '' : u.type === 'account' ? (u.name || u.email) : (u.name ? u.name + ' (guest)' : 'Guest');
+  const pic = isAvatar(u?.avatar) ? avatarSvg(u.avatar) : '';
+  $('#user-btn').innerHTML = pic; // our own SVG, from a fixed list
+  $('#user-btn').append((pic ? '' : '👤 ') + label);
+  $('#user-btn').classList.toggle('no-pic', !pic);
   $('#user-btn').hidden = current !== 'home' || !u || !CONFIG.accountsOn;
   if (u?.type === 'account' && u.name) setNameEverywhere(u.name);
 }
@@ -1484,7 +1491,8 @@ async function onGoogleCredential(credential) {
   setStatus('');
   setNameEverywhere(user.name);
   goHome();
-  $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`;
+  $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`
+    + (user.avatar ? '' : ' Tap your name at the top to choose a picture.');
 }
 
 function showWelcome() {
@@ -1509,7 +1517,9 @@ $('#auth-form').addEventListener('submit', (e) => {
       setStatus('');
       setNameEverywhere(user.name);
       goHome();
-      $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`;
+      $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`
+        + (user.avatar ? '' : ' Tap your name at the top to choose a picture.');
+      refreshAccount().then(renderUser).catch(() => {});
     } finally { $('#btn-auth').disabled = false; }
   })();
 });
@@ -1529,17 +1539,37 @@ $('#user-btn').onclick = () => {
   show('account');
   $('#acct-who').textContent = u.type === 'account' ? `Logged in as ${u.email}` : 'You are using BikeCom as a guest.';
   try { $('#acct-name').value = u.name || localStorage.getItem('bikecom-name') || ''; } catch { $('#acct-name').value = u.name || ''; }
+  renderAvatarGrid(u.avatar);
   $('#btn-acct-login').hidden = u.type === 'account' || !accountsEnabled();
   $('#btn-logout').hidden = u.type !== 'account';
 };
+// Picture picker: "no picture" plus every avatar; the chosen one is outlined.
+let pickedAvatar = null;
+function renderAvatarGrid(selected) {
+  pickedAvatar = isAvatar(selected) ? selected : null;
+  const grid = $('#avatar-grid');
+  const choice = (id, label, inner) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', label);
+    b.setAttribute('aria-checked', String(id === pickedAvatar));
+    b.title = label;
+    if (id) b.innerHTML = inner; else { b.className = 'none'; b.textContent = 'None'; }
+    b.onclick = () => { renderAvatarGrid(id); };
+    return b;
+  };
+  grid.replaceChildren(choice(null, 'No picture'), ...AVATARS.map((a) => choice(a.id, a.name, avatarSvg(a.id))));
+}
 $('#btn-acct-save').onclick = guard(async () => {
   const name = $('#acct-name').value.trim().slice(0, 20);
   if (!name) return setStatus('Type a name first.');
   $('#btn-acct-save').disabled = true;
-  try { await rename(name); } finally { $('#btn-acct-save').disabled = false; }
+  try { await saveProfile(name, pickedAvatar); } finally { $('#btn-acct-save').disabled = false; }
   setNameEverywhere(name);
+  S.group?.setProfile(name, pickedAvatar);
   goHome();
-  $('#mode-hint').textContent = `Name saved: others will see you as ${name}.`;
+  $('#mode-hint').textContent = `Saved: others will see you as ${name}.`;
 });
 $('#btn-acct-login').onclick = () => { signOut(); showWelcome(); };
 $('#btn-logout').onclick = () => {

@@ -7,6 +7,7 @@
 //   { type: 'account', uid, email, name, refreshToken }
 // Signing in needs internet; once signed in, the app works offline (the account is remembered here).
 import { CONFIG } from './config.js';
+import { isAvatar } from './avatars.js';
 
 const KEY = 'bikecom-user';
 const ID_API = 'https://identitytoolkit.googleapis.com/v1/accounts:';
@@ -26,7 +27,19 @@ export function signOut() {
 }
 
 export function continueAsGuest(name = '') {
-  return save({ type: 'guest', name: name.trim().slice(0, 20) });
+  return save({ type: 'guest', name: name.trim().slice(0, 20), avatar: localAvatar() });
+}
+
+// The picture is saved in the account as photoUrl "bikecom-avatar:<id>", so it follows the user to other phones.
+const AVATAR_PREFIX = 'bikecom-avatar:';
+function avatarFrom(photoUrl) {
+  const id = String(photoUrl || '').startsWith(AVATAR_PREFIX) ? photoUrl.slice(AVATAR_PREFIX.length) : null;
+  return isAvatar(id) ? id : null;
+}
+// Picture chosen on this phone before logging in (kept when logging in, if the account has none).
+function localAvatar() {
+  const id = currentUser()?.avatar;
+  return isAvatar(id) ? id : null;
 }
 
 const MESSAGES = {
@@ -72,13 +85,16 @@ export async function signUp(name, email, password) {
   name = name.trim().slice(0, 20);
   if (!name) throw new Error('Enter your name.');
   const r = await call(ID_API + 'signUp', { email: email.trim(), password, returnSecureToken: true });
-  const u = await call(ID_API + 'update', { idToken: r.idToken, displayName: name, returnSecureToken: true });
-  return save({ type: 'account', uid: r.localId, email: r.email, name, refreshToken: u.refreshToken || r.refreshToken });
+  const avatar = localAvatar();
+  const u = await call(ID_API + 'update', { idToken: r.idToken, displayName: name, returnSecureToken: true,
+    ...(avatar ? { photoUrl: AVATAR_PREFIX + avatar } : {}) });
+  return save({ type: 'account', uid: r.localId, email: r.email, name, avatar, refreshToken: u.refreshToken || r.refreshToken });
 }
 
 export async function signIn(email, password) {
   const r = await call(ID_API + 'signInWithPassword', { email: email.trim(), password, returnSecureToken: true });
-  return save({ type: 'account', uid: r.localId, email: r.email, name: r.displayName || r.email.split('@')[0], refreshToken: r.refreshToken });
+  return save({ type: 'account', uid: r.localId, email: r.email, name: r.displayName || r.email.split('@')[0],
+    avatar: avatarFrom(r.profilePicture) || localAvatar(), refreshToken: r.refreshToken });
 }
 
 // Google: the button (Google Identity Services, loaded by app.js) hands us a Google ID token,
@@ -95,7 +111,8 @@ export async function signInWithGoogle(googleIdToken) {
     throw new Error('This email already has a BikeCom password. Log in with your email and password instead.');
   }
   const name = (r.displayName || r.fullName || r.firstName || r.email.split('@')[0]).slice(0, 20);
-  return save({ type: 'account', uid: r.localId, email: r.email, name, refreshToken: r.refreshToken, google: true });
+  return save({ type: 'account', uid: r.localId, email: r.email, name, refreshToken: r.refreshToken, google: true,
+    avatar: avatarFrom(r.photoUrl) || localAvatar() });
 }
 
 export async function resetPassword(email) {
@@ -103,18 +120,21 @@ export async function resetPassword(email) {
   await call(ID_API + 'sendOobCode', { requestType: 'PASSWORD_RESET', email: email.trim() });
 }
 
-// Change the name shown to others (guests: saved here only; accounts: also saved in the account).
-export async function rename(name) {
+// Change the name and picture shown to others (guests: saved here only; accounts: also in the account).
+export async function saveProfile(name, avatar) {
   const user = currentUser();
   if (!user) return null;
   user.name = name.trim().slice(0, 20);
+  user.avatar = isAvatar(avatar) ? avatar : null;
+  save(user);
   if (user.type === 'account' && navigator.onLine) {
     try {
       const idToken = await freshIdToken(user);
-      await call(ID_API + 'update', { idToken, displayName: user.name, returnSecureToken: false });
-    } catch (e) { console.warn('[auth] rename', e); }
+      await call(ID_API + 'update', { idToken, displayName: user.name, returnSecureToken: false,
+        ...(user.avatar ? { photoUrl: AVATAR_PREFIX + user.avatar } : { deleteAttribute: ['PHOTO_URL'] }) });
+    } catch (e) { console.warn('[auth] saveProfile', e); }
   }
-  return save(user);
+  return currentUser();
 }
 
 async function freshIdToken(user) {
@@ -132,8 +152,10 @@ export async function refreshAccount() {
     const idToken = await freshIdToken(user);
     const r = await call(ID_API + 'lookup', { idToken });
     const info = r.users?.[0];
-    if (info?.displayName && info.displayName !== user.name) return save({ ...currentUser(), name: info.displayName });
-    return currentUser();
+    const next = { ...currentUser() };
+    if (info?.displayName) next.name = info.displayName;
+    if (avatarFrom(info?.photoUrl)) next.avatar = avatarFrom(info.photoUrl); // picked on another phone
+    return save(next);
   } catch (e) {
     if (['USER_NOT_FOUND', 'USER_DISABLED', 'TOKEN_EXPIRED', 'INVALID_REFRESH_TOKEN'].includes(e.code)) { signOut(); return null; }
     return user; // network trouble: keep the account
