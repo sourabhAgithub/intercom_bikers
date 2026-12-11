@@ -11,7 +11,7 @@ import { MusicQueue } from './musicqueue.js';
 import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } from './turn.js';
 import { MusicSink } from './musicsync.js';
 import { FloatCard } from './float.js';
-import { accountsEnabled, currentUser, continueAsGuest, signIn, signUp, signOut, resetPassword, rename, refreshAccount } from './auth.js';
+import { accountsEnabled, googleEnabled, currentUser, continueAsGuest, signIn, signUp, signInWithGoogle, signOut, resetPassword, rename, refreshAccount } from './auth.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -1444,9 +1444,53 @@ function renderAuthForm() {
   $('#auth-form').hidden = !accountsEnabled();
   $('#auth-off').hidden = accountsEnabled();
 }
+// "Continue with Google": Google's sign-in script is loaded only when the welcome screen opens online.
+let googleScript = null;
+function loadGoogle() {
+  googleScript ||= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = () => resolve(window.google);
+    s.onerror = () => { googleScript = null; reject(new Error('Google sign-in could not load')); };
+    document.head.appendChild(s);
+  });
+  return googleScript;
+}
+async function renderGoogleButton() {
+  const show = googleEnabled() && navigator.onLine;
+  $('#google-box').hidden = $('#google-or').hidden = !show;
+  if (!show) return;
+  try {
+    const google = await loadGoogle();
+    google.accounts.id.initialize({
+      client_id: CONFIG.googleClientId,
+      callback: (res) => guard(onGoogleCredential)(res.credential),
+      ux_mode: 'popup',
+      use_fedcm_for_button: true,
+    });
+    google.accounts.id.renderButton($('#google-btn'), {
+      theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', logo_alignment: 'left',
+      width: Math.min(400, $('#google-box').clientWidth || 320),
+    });
+  } catch (e) {
+    console.warn('[google]', e);
+    $('#google-box').hidden = $('#google-or').hidden = true;
+  }
+}
+async function onGoogleCredential(credential) {
+  setStatus('Logging in with Google…');
+  const user = await signInWithGoogle(credential);
+  setStatus('');
+  setNameEverywhere(user.name);
+  goHome();
+  $('#mode-hint').textContent = `Hi ${user.name}! Pick how to connect below.`;
+}
+
 function showWelcome() {
   show('welcome');
   renderAuthForm();
+  renderGoogleButton();
   setStatus(accountsEnabled() && !navigator.onLine ? 'No internet: logging in needs internet once. You can continue as a guest.' : '');
 }
 function goHome() { show('home'); renderUser(); }

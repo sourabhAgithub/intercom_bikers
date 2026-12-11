@@ -22,10 +22,12 @@ Every connecting screen shows **numbered steps** (what to do now on this phone a
 the browser drops it, BikeCom rejoins the same call by itself (within 10 minutes; up to 12 h it asks first).
 Group members keep the same id, so they don't show up twice.
 
-**Login or Guest:** the first visit shows a Welcome screen: **Log in / Create account** (email + password, via
+**Login or Guest:** the first visit shows a Welcome screen: **Continue with Google**, **Log in / Create account** (email + password, via
 Firebase Authentication's free Spark plan, project `bikecom-e9c61`, REST API, no SDK) or **Continue as guest**.
 The 👤 button at the top (home screen) opens the account screen: change your name, log out. Someone opening a
-shared WhatsApp link goes straight to Join, no login needed. To switch login off: `accountsOn: false` in `js/config.js`.
+shared WhatsApp link goes straight to Join, no login needed. Google sign-in uses Google's sign-in script
+(loaded only on the Welcome screen) and `googleClientId` in `js/config.js`; the site's address must be in that
+client's *Authorised JavaScript origins* (Google Cloud → APIs & Services → Credentials). To switch login off: `accountsOn: false` in `js/config.js`.
 
 **Group call (online only):** under *Online code*, pick **Group call**.
 - One rider taps **Host a team call**. The call screen shows the 6-letter team code, an **invite QR** and a

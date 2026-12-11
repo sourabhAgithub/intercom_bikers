@@ -12,6 +12,10 @@ export const CONFIG = {
   // (Firebase console → ⚙ Project settings → General → Web API key), with Email/Password sign-in
   // switched on. Leave empty to offer Guest only. This key is meant to be public.
   firebaseApiKey: 'AIzaSyC2_913fLvAwxlJXY5pwUN1QrRBCC8PdMM',
+  // "Continue with Google": the Web client ID from Firebase → Authentication → Sign-in method → Google →
+  // Web SDK configuration (ends in .apps.googleusercontent.com). Empty = no Google button.
+  // The site's address must be listed under that client's "Authorised JavaScript origins" in Google Cloud.
+  googleClientId: '706550363550-7hgbtf8cao6mje917lme7fuu90fmuh3k.apps.googleusercontent.com',
 
   // After a reload the app rejoins the same call by itself if it was in it this recently;
   // older calls (up to resumeAskMs) get a "Rejoin?" button instead.

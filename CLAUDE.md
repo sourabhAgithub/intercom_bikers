@@ -27,6 +27,8 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
 - **Login on** (`CONFIG.accountsOn = true`): `js/auth.js` (Firebase Auth REST, email/password + Guest,
   user in localStorage `bikecom-user`), welcome/account screens. Firebase project `bikecom-e9c61`, Spark (free)
   plan only, no Analytics. Links (`#room`, `#group`, `#o`) skip the welcome screen. A deleted account → welcome.
+  **Google sign-in**: Google Identity Services button (script loaded on the welcome screen only) → ID token →
+  Firebase `accounts:signInWithIdp`. `googleClientId` in config; authorised origins: the live site + localhost:8080.
 - **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
   + base64url, prefixed `Z` (or `J` uncompressed). Offline offer ≈ 1,000 chars → fits one QR.
 - **Screen-off limits**: Android Chrome usually keeps running when locked; iOS Safari mutes the mic.

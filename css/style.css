@@ -212,3 +212,8 @@ button[hidden] { display: none; }
 .steps li.done::before { content: "✓"; background: color-mix(in srgb, var(--ok) 20%, transparent); border-color: var(--ok); color: var(--ok); }
 .steps li.done b { text-decoration: line-through; text-decoration-color: var(--line); }
 .steps li:not(.now) span { display: none; }
+
+/* "Continue with Google" button (drawn by Google inside #google-btn) */
+.google-box { display: flex; justify-content: center; min-height: 44px; }
+.google-box iframe { color-scheme: light; } /* same scheme as Google's button page, so no white box around it */
+.google-box[hidden], .or[hidden] { display: none; }

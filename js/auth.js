@@ -39,7 +39,8 @@ const MESSAGES = {
   WEAK_PASSWORD: 'The password needs at least 6 characters.',
   USER_DISABLED: 'This account has been turned off.',
   TOO_MANY_ATTEMPTS_TRY_LATER: 'Too many tries. Wait a few minutes, then try again.',
-  OPERATION_NOT_ALLOWED: 'Email sign-in is not switched on in Firebase yet (Authentication → Sign-in method → Email/Password).',
+  OPERATION_NOT_ALLOWED: 'This sign-in method is not switched on in Firebase yet (Authentication → Sign-in method).',
+  INVALID_IDP_RESPONSE: 'Google sign-in did not go through. Try again.',
   CONFIGURATION_NOT_FOUND: 'Firebase Authentication is not set up yet (open Authentication in the Firebase console and tap "Get started").',
   API_KEY_INVALID: 'The Firebase key in config.js is wrong.',
 };
@@ -78,6 +79,23 @@ export async function signUp(name, email, password) {
 export async function signIn(email, password) {
   const r = await call(ID_API + 'signInWithPassword', { email: email.trim(), password, returnSecureToken: true });
   return save({ type: 'account', uid: r.localId, email: r.email, name: r.displayName || r.email.split('@')[0], refreshToken: r.refreshToken });
+}
+
+// Google: the button (Google Identity Services, loaded by app.js) hands us a Google ID token,
+// which Firebase swaps for a session in the same project as the email accounts.
+export const googleEnabled = () => accountsEnabled() && !!CONFIG.googleClientId;
+export async function signInWithGoogle(googleIdToken) {
+  const r = await call(ID_API + 'signInWithIdp', {
+    postBody: `id_token=${encodeURIComponent(googleIdToken)}&providerId=google.com`,
+    requestUri: location.origin,
+    returnSecureToken: true,
+    returnIdpCredential: true,
+  });
+  if (r.needConfirmation || !r.idToken) {
+    throw new Error('This email already has a BikeCom password. Log in with your email and password instead.');
+  }
+  const name = (r.displayName || r.fullName || r.firstName || r.email.split('@')[0]).slice(0, 20);
+  return save({ type: 'account', uid: r.localId, email: r.email, name, refreshToken: r.refreshToken, google: true });
 }
 
 export async function resetPassword(email) {
