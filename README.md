@@ -24,8 +24,9 @@ Group members keep the same id, so they don't show up twice.
 
 **Login or Guest:** the first visit shows a Welcome screen: **Continue with Google**, **Log in / Create account** (email + password, via
 Firebase Authentication's free Spark plan, project `bikecom-e9c61`, REST API, no SDK) or **Continue as guest**.
-The 👤 button at the top (home screen) opens the account screen: pick a **profile picture** (15 original cartoon
-avatars drawn in `js/avatars.js`: riders, ninjas, heroes, animals, robot, astronaut), change your name, log out.
+The 👤 button at the top (home screen) opens the account screen: pick a **profile picture** (16 original cartoon
+motorbike helmets drawn in `js/avatars.js`, in different colours and with accessories: flames, lightning, number,
+checkered, cat ears, horns, mohawk, wings, spikes, dirt-bike peak + goggles, action cam, stars), change your name, log out.
 The picture shows on that button and next to your name in group calls; for accounts it's saved in Firebase
 (`photoUrl` = `bikecom-avatar:<id>`), so it follows you to other phones. Someone opening a
 shared WhatsApp link goes straight to Join, no login needed. Google sign-in uses Google's sign-in script
@@ -164,7 +165,7 @@ Open the URL once on each phone **while online**, then use "Add to Home Screen".
 - `img/ride-bg.svg`: Ride mode background
 - `js/qr.js`, `js/pack.js`: QR draw/scan and compression of the connection details
 - `js/compact.js`: short offline codes (keeps only what a hotspot call needs)
-- `js/avatars.js`: profile pictures (original SVG cartoons, no image files)
+- `js/avatars.js`: profile pictures (original SVG helmets, no image files)
 - `js/auth.js`: accounts (Firebase email/password over REST) and Guest; switch: `accountsOn`
 - `js/config.js`: relay URL, STUN/TURN servers, timeouts, accounts switch, rejoin timing
 - `sw.js`: offline cache (bump `VERSION` after editing files)

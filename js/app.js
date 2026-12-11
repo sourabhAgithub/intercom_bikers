@@ -12,7 +12,7 @@ import { prepareRelay, hasRelay, relaySetting, saveRelaySetting, testRelay } fro
 import { MusicSink } from './musicsync.js';
 import { FloatCard } from './float.js';
 import { accountsEnabled, googleEnabled, currentUser, continueAsGuest, signIn, signUp, signInWithGoogle, signOut, resetPassword, saveProfile, refreshAccount } from './auth.js';
-import { AVATARS, avatarSvg, isAvatar } from './avatars.js';
+import { AVATARS, avatarSvg, isAvatar, avatarId } from './avatars.js';
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -1555,7 +1555,7 @@ function openAccount() {
 // Picture picker: "no picture" plus every avatar; the chosen one is outlined.
 let pickedAvatar = null;
 function renderAvatarGrid(selected) {
-  pickedAvatar = isAvatar(selected) ? selected : null;
+  pickedAvatar = isAvatar(selected) ? avatarId(selected) : null;
   const grid = $('#avatar-grid');
   const choice = (id, label, inner) => {
     const b = document.createElement('button');

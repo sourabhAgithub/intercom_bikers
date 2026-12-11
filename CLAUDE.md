@@ -30,7 +30,8 @@ no framework, no build step, no npm dependencies at runtime. See README.md for u
   **Google sign-in**: Google Identity Services button (script loaded on the welcome screen only) → ID token →
   Firebase `accounts:signInWithIdp`. `googleClientId` in config; authorised origins: the live site + localhost:8080.
   (Two "Web client (auto created…)" exist in Google Cloud; ours is the `…-7hgb…` one.)
-- **Profile pictures**: `js/avatars.js` (original SVGs only; no copyrighted characters such as Naruto, user asked,
+- **Profile pictures**: `js/avatars.js`, **helmets only** (user's choice): colours + accessories. Old ids from the
+  first set map to a helmet via `OLD`/`avatarId()`. Original SVGs only; no copyrighted characters such as Naruto, user asked,
   declined). Picked on the account screen; stored in the user record and Firebase `photoUrl` `bikecom-avatar:<id>`;
   sent in group `g-hello`/`g-here` as `avatar` (validated against the list before drawing).
 - **Non-trickle ICE**: wait for gathering (timeout) then send one blob. Blob = `pack()` = deflate-raw
